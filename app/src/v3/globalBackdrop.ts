@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { GlobalTerrainSampler, WorldManifest } from "./types";
 import { applyOcclusionCutoutToObject } from "./occlusionCutout";
-import { buildStreams } from "./streams";
 import { createClockFaceTexture, createPlasterTexture, createZytturmRoofTexture } from "../textures";
 
 /**
@@ -544,7 +543,7 @@ async function loadLakeDepthTexture(): Promise<{ tex: THREE.DataTexture; meta: L
 }
 
 /**
- * Global backdrop + Link's Awakening Depth-Based Shoreline Foam Lake Zug water + streams + Alps!
+ * Global backdrop + Link's Awakening Depth-Based Shoreline Foam Lake Zug water + Lorze river + Alps!
  */
 export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerrainSampler): GlobalBackdrop {
   const group = new THREE.Group();
@@ -743,8 +742,51 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
   waterMesh.name = "lake";
   group.add(waterMesh);
 
-  // 3. Streams: smooth flowing ribbons with banks (shares the lake's colours and clock)
-  group.add(buildStreams(manifest, sampler, waterUniforms));
+  // 3. Lorze River Ribbon flowing from Baar into Lake Zug
+  const riverPositions: number[] = [];
+  const riverNormals: number[] = [];
+  for (let li = 0; li < manifest.rivers.length; li++) {
+    const line = manifest.rivers[li];
+    // Surveyed stream width (Lorze 12 m, named brooks 3 m, unnamed 1.6 m); 11 m for old manifests.
+    const halfW = (manifest.riverWidths?.[li] ?? 11) * 0.5;
+    for (let i = 0; i < line.length - 1; i++) {
+      const [x0, y0, z0] = line[i];
+      const [x1, y1, z1] = line[i + 1];
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.5) continue;
+      const nx = (-dz / len) * halfW;
+      const nz = (dx / len) * halfW;
+      const ya = y0 + 0.38;
+      const yb = y1 + 0.38;
+      riverPositions.push(
+        x0 + nx, ya, z0 + nz,
+        x0 - nx, ya, z0 - nz,
+        x1 + nx, yb, z1 + nz,
+        x0 - nx, ya, z0 - nz,
+        x1 - nx, yb, z1 - nz,
+        x1 + nx, yb, z1 + nz
+      );
+      for (let k = 0; k < 6; k++) riverNormals.push(0, 1, 0);
+    }
+  }
+  if (riverPositions.length > 0) {
+    const rGeo = new THREE.BufferGeometry();
+    rGeo.setAttribute("position", new THREE.Float32BufferAttribute(riverPositions, 3));
+    rGeo.setAttribute("normal", new THREE.Float32BufferAttribute(riverNormals, 3));
+    const rMat = new THREE.MeshPhysicalMaterial({
+      color: "#43d2e6",
+      roughness: 0.12,
+      clearcoat: 0.85,
+      emissive: "#1c9eb5",
+      emissiveIntensity: 0.14,
+      side: THREE.DoubleSide,
+    });
+    const river = new THREE.Mesh(rGeo, rMat);
+    river.name = "river";
+    group.add(river);
+  }
 
   // 4. Bespoke Hero Zytturm Clock Tower, Half-Timbered Burg Zug Keep, St. Oswald Gilded Cross & Seepromenade Pavilion (Batched!)
   if (manifest.zytturm) {
