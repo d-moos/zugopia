@@ -77,6 +77,10 @@ All world geometry uses a right-handed Three.js local meter grid derived from **
 - To resolve a pin: `python data_pipeline\where_is.py <x> <z>` prints the swissBUILDINGS3D object (EGID, GWR address), AV ground cover and AV single objects there (~10 s). `kind: building` comes from the mesh, so it can also be a `Mauer` or an underground lid: trust `where_is.py`.
 - The pin's view link (`?x&z&camDistance&camYaw&pin=x,y,z`) restores the camera and shows the red marker. Code: `v3/pinPicker.ts`, `ui/hud/PinTool.tsx`. Mesh `name`s are what a pin reports, so name new meshes.
 
+### Deployment (GitHub Pages)
+- Public repo `d-moos/zugopia`, live at `https://zug.moos.ch` (Cloudflare DNS: `CNAME zug -> d-moos.github.io`). **Every push to `main` publishes** via `.github/workflows/deploy.yml`.
+- Production builds contain no Studio, F2 panel or `P` pin tool, and `content/feedback.json` is git-ignored and emptied from `bundle.json`. Never commit it.
+
 ---
 
 ## 4. Cached Raw Open Data (`data_pipeline/raw/`)
