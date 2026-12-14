@@ -1,0 +1,410 @@
+/* Book overlay (map / quests / settings). Matches #book, #btabs, .page, .row, .seg, .card in design/hud-mockup.html.
+   z-index 40 inside .hud-root (see shell.css). No backdrop-filter / blur: performance budget. */
+
+.hud-book-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 30px 0 30px;
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s linear 0.3s;
+}
+.hud-book-layer.hud-book-is-open {
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.hud-book-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(23, 18, 14, 0.5);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+.hud-book-layer.hud-book-is-open .hud-book-backdrop {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.hud-panel.hud-book-panel {
+  position: relative;
+  width: min(1140px, 94vw);
+  height: min(632px, 84vh);
+  max-height: calc(100% - 4px);
+  border-radius: 26px;
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  transform: translateY(24px) scale(0.96);
+  transition: opacity 0.22s ease, transform 0.3s var(--hud-ease-pop);
+}
+.hud-book-layer.hud-book-is-open .hud-book-panel {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+/* Folder tabs sticking out of the top edge. The active one overlaps the border so it merges with the page. */
+.hud-book-tabs {
+  position: absolute;
+  left: 40px;
+  bottom: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.hud-book-tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 600 16px var(--hud-display);
+  color: var(--hud-ink);
+  background: var(--hud-paper-2);
+  border: 3px solid var(--hud-ink);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  padding: 6px 14px 7px 18px;
+  margin-bottom: 3px;
+  cursor: pointer;
+}
+.hud-book-tab:hover { filter: brightness(1.04); }
+.hud-book-tab.hud-book-is-active {
+  position: relative;
+  background: var(--hud-paper);
+  padding-top: 9px;
+  padding-bottom: 10px;
+  margin-bottom: -3px;
+}
+.hud-book-tab:focus-visible,
+.hud-book-close:focus-visible {
+  outline: 3px solid var(--hud-lake);
+  outline-offset: 2px;
+}
+.hud-key.hud-book-tabkey {
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  opacity: 0.85;
+}
+.hud-book-tab:not(.hud-book-is-active) .hud-key.hud-book-tabkey { opacity: 0.55; }
+
+.hud-book-close {
+  position: absolute;
+  right: 22px;
+  top: -19px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px 4px 10px;
+  background: var(--hud-paper);
+  color: var(--hud-ink);
+  border: 3px solid var(--hud-ink);
+  border-radius: 12px;
+  box-shadow: 0 3px 0 rgba(59, 42, 30, 0.33);
+  cursor: pointer;
+}
+.hud-book-close:hover { background: var(--hud-card); }
+.hud-book-close:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(59, 42, 30, 0.33); }
+
+/* Page area: exactly one page renders inside. */
+.hud-book-pages {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  gap: 24px;
+}
+
+/* Shared page layout used by QuestsPage and SettingsPage. */
+.hud-book-page {
+  display: flex;
+  flex: 1;
+  gap: 24px;
+  min-width: 0;
+  min-height: 0;
+}
+.hud-book-col {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 8px 6px 2px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(59, 42, 30, 0.45) transparent;
+}
+.hud-book-col::-webkit-scrollbar { width: 8px; }
+.hud-book-col::-webkit-scrollbar-track { background: transparent; }
+.hud-book-col::-webkit-scrollbar-thumb {
+  background: rgba(59, 42, 30, 0.4);
+  border-radius: 8px;
+}
+.hud-book-col > * { flex: none; }
+
+.hud-book-h2 {
+  margin: 0;
+  font: 600 30px var(--hud-display);
+  line-height: 1.1;
+  color: var(--hud-ink);
+}
+.hud-book-text {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--hud-ink-2);
+}
+.hud-book-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---- Quests page ---- */
+.hud-quests-card { display: flex; flex-direction: column; gap: 4px; }
+.hud-quests-card.hud-quests-is-active { border-color: var(--hud-red); }
+.hud-quests-card.hud-quests-is-completed { opacity: 0.62; }
+.hud-label.hud-quests-donelabel { color: var(--hud-ink-2); }
+.hud-quests-title {
+  margin: 0;
+  font: 600 21px var(--hud-display);
+  line-height: 1.15;
+}
+.hud-quests-card.hud-quests-is-completed .hud-quests-title { font-size: 18px; }
+.hud-quests-stage {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 2px dashed rgba(59, 42, 30, 0.2);
+}
+.hud-quests-stagetitle {
+  font: 600 16px var(--hud-display);
+  margin-bottom: 2px;
+}
+.hud-quests-objectives {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.hud-quests-objectives li {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  font-size: 14.5px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+.hud-quests-objectives li.hud-quests-is-done { color: var(--hud-ink-2); }
+.hud-quests-objectives li.hud-quests-is-done > span:last-child { text-decoration: line-through; text-decoration-thickness: 2px; }
+.hud-quests-box {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border: 2.5px solid var(--hud-ink);
+  border-radius: 5px;
+  background: var(--hud-card);
+  display: grid;
+  place-items: center;
+}
+.hud-quests-box.hud-quests-is-done { background: var(--hud-leaf); color: var(--hud-card); }
+.hud-quests-more {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 800;
+  font-style: italic;
+  color: var(--hud-ink-2);
+}
+.hud-card.hud-quests-empty { border-style: dashed; }
+
+.hud-quests-wallet {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.hud-quests-coin { flex: none; }
+.hud-quests-chf {
+  font: 600 22px var(--hud-display);
+  line-height: 1.1;
+}
+.hud-quests-chf small { font: 800 13px var(--hud-font); }
+
+.hud-quests-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.hud-card.hud-quests-item {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 10px 12px;
+}
+.hud-quests-icon {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  line-height: 1;
+  border-radius: 12px;
+  background: var(--hud-paper-2);
+  border: 2px solid rgba(59, 42, 30, 0.25);
+}
+.hud-quests-itembody { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.hud-quests-itemname {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font: 600 16px var(--hud-display);
+  line-height: 1.2;
+}
+.hud-quests-qty {
+  flex: none;
+  font: 800 13px var(--hud-font);
+  color: var(--hud-ink-2);
+}
+.hud-card.hud-quests-item .hud-book-text { font-size: 13px; }
+
+/* ---- Settings page ---- */
+.hud-set-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 15.5px;
+  font-weight: 800;
+  padding: 9px 0;
+  border-bottom: 2px dashed rgba(59, 42, 30, 0.2);
+}
+.hud-set-rowlabel { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hud-set-rowlabel small {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--hud-ink-2);
+  line-height: 1.3;
+}
+.hud-set-seg {
+  flex: none;
+  display: flex;
+  border: 2.5px solid var(--hud-ink);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--hud-card);
+}
+.hud-set-seg button {
+  padding: 5px 12px;
+  font: 800 13.5px var(--hud-font);
+  color: var(--hud-ink);
+  background: var(--hud-card);
+  border: 0;
+  cursor: pointer;
+}
+.hud-set-seg button + button { border-left: 2px solid rgba(59, 42, 30, 0.2); }
+.hud-set-seg button:hover:not(.hud-set-is-on) { background: var(--hud-hover, #ffefc4); }
+.hud-set-seg button.hud-set-is-on {
+  background: var(--hud-ink);
+  color: var(--hud-paper);
+}
+.hud-set-seg button:focus-visible {
+  outline: 3px solid var(--hud-lake);
+  outline-offset: -3px;
+}
+.hud-set-seg.hud-set-is-muted { opacity: 0.5; }
+
+.hud-set-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+.hud-set-confirm {
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 2.5px solid var(--hud-red);
+  border-radius: 14px;
+  background: var(--hud-card);
+}
+.hud-set-confirm p { margin: 0; font-size: 15px; font-weight: 800; }
+.hud-btn.hud-set-danger { background: var(--hud-red); color: #fff; }
+
+.hud-set-card { display: flex; flex-direction: column; gap: 8px; }
+.hud-set-cardtitle {
+  margin: 0;
+  font: 600 19px var(--hud-display);
+}
+.hud-set-controls {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 16px;
+}
+.hud-set-controls li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--hud-ink-2);
+  min-width: 0;
+}
+.hud-set-keys { flex: none; display: flex; gap: 3px; }
+.hud-key.hud-set-key {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+.hud-set-dataline {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.4;
+  color: var(--hud-ink);
+}
+
+/* ---- Narrow viewports (Studio live-preview iframe): near full-screen, single column ---- */
+@media (max-width: 640px) {
+  .hud-book-layer { place-items: stretch; padding: 40px 6px 30px; }
+  .hud-panel.hud-book-panel {
+    width: auto;
+    height: auto;
+    max-height: none;
+    border-radius: 18px;
+    padding: 14px 12px;
+  }
+  .hud-book-tabs { left: 14px; gap: 4px; }
+  .hud-book-tab { font-size: 14px; padding: 5px 10px 6px; gap: 6px; }
+  .hud-book-tab.hud-book-is-active { padding-top: 7px; padding-bottom: 9px; }
+  .hud-key.hud-book-tabkey { display: none; }
+  .hud-book-close { right: 10px; top: -17px; }
+  .hud-book-pages { flex-direction: column; overflow-y: auto; gap: 16px; }
+  .hud-book-page { flex-direction: column; flex: none; gap: 18px; }
+  .hud-book-col { flex: none; overflow: visible; padding: 0; }
+  .hud-book-h2 { font-size: 24px; }
+  .hud-set-row { flex-wrap: wrap; }
+  .hud-set-seg button { padding: 5px 9px; font-size: 12.5px; }
+  .hud-set-controls { grid-template-columns: 1fr; }
+}

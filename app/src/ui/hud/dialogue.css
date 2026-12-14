@@ -1,0 +1,339 @@
+/* NPC dialogue scene: letterbox + toy-panel dialogue box + parametric portrait.
+   Spec: design/hud-mockup.html ("talk" state). Builds on the tokens/primitives in hud.css.
+   All classes are prefixed hud-dlg- / hud-portrait-, keyframes too (they are global). */
+
+/* ---------- scene + letterbox ---------- */
+.hud-dlg-scene {
+  --hud-dlg-bar: 64px;
+  --hud-dlg-gap: 22px;
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.hud-dlg-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--hud-dlg-bar);
+  background: #17120e;
+  animation: hud-dlg-bar-top-in 0.5s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+.hud-dlg-bar--top { top: 0; }
+.hud-dlg-bar--bottom { bottom: 0; animation-name: hud-dlg-bar-bottom-in; }
+.hud-dlg-scene--out .hud-dlg-bar--top { animation: hud-dlg-bar-top-out 0.36s ease-in both; }
+.hud-dlg-scene--out .hud-dlg-bar--bottom { animation: hud-dlg-bar-bottom-out 0.36s ease-in both; }
+
+@keyframes hud-dlg-bar-top-in { from { transform: translateY(-100%); } to { transform: none; } }
+@keyframes hud-dlg-bar-bottom-in { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes hud-dlg-bar-top-out { from { transform: none; } to { transform: translateY(-100%); } }
+@keyframes hud-dlg-bar-bottom-out { from { transform: none; } to { transform: translateY(100%); } }
+
+.hud-dlg-leave {
+  position: absolute;
+  right: var(--hud-edge);
+  top: calc((var(--hud-dlg-bar) - 26px) / 2);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.8);
+  font: 800 12.5px var(--hud-font);
+  cursor: pointer;
+  pointer-events: auto;
+  animation: hud-dlg-fade-in 0.4s 0.15s both;
+}
+.hud-dlg-leave:hover { color: #fff; }
+.hud-dlg-leave .hud-key { background: var(--hud-paper); color: var(--hud-ink); }
+.hud-dlg-scene--out .hud-dlg-leave { animation: hud-dlg-fade-out 0.2s both; pointer-events: none; }
+
+@keyframes hud-dlg-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes hud-dlg-fade-out { from { opacity: 1; } to { opacity: 0; } }
+
+/* ---------- dock (positions the box; the box itself flows normally for the gallery) ---------- */
+.hud-dlg-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--hud-dlg-bar) + var(--hud-dlg-gap));
+  width: min(860px, 94vw);
+  margin: 0 auto;
+  animation: hud-dlg-in 0.45s 0.08s var(--hud-ease-pop) both;
+}
+.hud-dlg-scene--out .hud-dlg-dock { animation: hud-dlg-out 0.3s ease-in both; }
+.hud-dlg-scene--out .hud-dlg-dock * { pointer-events: none !important; }
+
+@keyframes hud-dlg-in { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: none; } }
+@keyframes hud-dlg-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(60px); } }
+
+/* ---------- the box ----------
+   Compound selectors (.hud-panel.hud-dlg-*) so overrides of hud.css primitives win regardless of CSS injection order. */
+.hud-panel.hud-dlg-box {
+  position: relative;
+  min-height: 164px;
+  padding: 30px 30px 22px 178px;
+  border-radius: 24px;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hud-panel.hud-dlg-box--narrator {
+  min-height: 120px;
+  padding-left: 32px;
+}
+
+.hud-dlg-portrait {
+  position: absolute;
+  left: 18px;
+  bottom: 14px;
+  width: 140px;
+  height: 170px;
+  pointer-events: none;
+}
+
+.hud-dlg-plate {
+  position: absolute;
+  left: 164px;
+  top: -22px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: calc(100% - 200px);
+  padding: 3px 16px 4px;
+  background: var(--hud-red);
+  color: #fff;
+  border: 3px solid var(--hud-ink);
+  border-radius: 12px;
+  box-shadow: 0 3px 0 rgba(59, 42, 30, 0.33);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.hud-dlg-plate b {
+  font: 600 19px var(--hud-display);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-dlg-plate small {
+  font: 700 12.5px var(--hud-font);
+  opacity: 0.9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-dlg-box--narrator .hud-dlg-plate {
+  left: 22px;
+  max-width: calc(100% - 44px);
+  align-items: center;
+  background: var(--hud-ink-2);
+}
+.hud-dlg-plate--glyph-only { padding: 3px 10px; }
+.hud-dlg-plate-glyph {
+  width: 26px;
+  height: 21px;
+  flex: none;
+  align-self: center;
+}
+
+.hud-dlg-gsw {
+  position: absolute;
+  right: 22px;
+  top: -14px;
+  padding: 2px 9px;
+  border: 2px solid var(--hud-ink);
+  border-radius: 999px;
+  background: var(--hud-gold);
+  color: var(--hud-on-gold);
+  font: 800 11px var(--hud-font);
+  letter-spacing: 0.03em;
+}
+
+.hud-dlg-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.hud-dlg-line {
+  margin: 0;
+  font: 700 21px/1.45 var(--hud-font);
+  color: var(--hud-ink);
+  overflow-wrap: anywhere;
+}
+.hud-dlg-name {
+  font-style: normal;
+  color: var(--hud-red-text);
+}
+.hud-dlg-ghost { visibility: hidden; }
+
+.hud-dlg-next {
+  position: absolute;
+  right: 26px;
+  bottom: 12px;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--hud-red-text);
+  animation: hud-dlg-bob 0.7s ease-in-out infinite;
+}
+.hud-dlg-next--end {
+  font-size: 16px;
+  animation: hud-dlg-pulse 1.1s ease-in-out infinite;
+}
+@keyframes hud-dlg-bob { 50% { transform: translateY(-3px); } }
+@keyframes hud-dlg-pulse { 50% { opacity: 0.45; } }
+
+/* ---------- choices ---------- */
+.hud-dlg-choices {
+  position: absolute;
+  right: 30px;
+  bottom: 100%;
+  margin-bottom: 28px; /* clears the name plate (top: -22px) if a long choice reaches that far left */
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: calc(100% - 60px);
+  cursor: default;
+}
+
+.hud-panel.hud-dlg-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 8px 12px 8px 34px;
+  border-radius: 14px;
+  font: 600 17px var(--hud-display);
+  text-align: left;
+  color: var(--hud-ink);
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0;
+  transform: translateX(40px);
+  animation: hud-dlg-choice-in 0.35s var(--hud-ease-pop) forwards;
+}
+@keyframes hud-dlg-choice-in { to { opacity: 1; transform: none; } }
+
+.hud-panel.hud-dlg-choice--on { background: var(--hud-highlight); }
+.hud-dlg-choice:focus-visible { outline: 3px solid var(--hud-lake); outline-offset: 2px; }
+.hud-dlg-cursor {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  margin-top: -8px;
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--hud-red-text);
+  visibility: hidden;
+}
+.hud-dlg-choice--on .hud-dlg-cursor {
+  visibility: visible;
+  animation: hud-dlg-nudge 0.8s ease-in-out infinite;
+}
+@keyframes hud-dlg-nudge { 50% { transform: translateX(3px); } }
+.hud-dlg-choice-label { min-width: 0; }
+.hud-key.hud-dlg-choice-key { flex: none; min-width: 22px; height: 22px; font-size: 12px; }
+
+/* ---------- portrait ---------- */
+.hud-portrait-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.hud-portrait-bob,
+.hud-portrait-float { transform-box: view-box; }
+.hud-portrait--talking .hud-portrait-bob { animation: hud-portrait-bob 0.45s ease-in-out infinite; }
+.hud-portrait--spirit .hud-portrait-float { animation: hud-portrait-float 2.8s ease-in-out infinite; }
+
+.hud-portrait-mouth {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.hud-portrait--talking .hud-portrait-mouth { animation: hud-portrait-yap 0.22s steps(2) infinite; }
+
+.hud-portrait-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hud-portrait-blink 4.6s infinite;
+}
+.hud-portrait--talking .hud-portrait-eyes { animation-duration: 3.4s; }
+
+.hud-portrait-sparkles { animation: hud-portrait-twinkle 1.8s ease-in-out infinite; }
+
+@keyframes hud-portrait-bob { 50% { transform: translateY(-3px); } }
+@keyframes hud-portrait-float { 50% { transform: translateY(-4px); } }
+@keyframes hud-portrait-yap { 50% { transform: scaleY(0.25); } }
+@keyframes hud-portrait-blink {
+  0%, 92%, 100% { transform: none; }
+  95% { transform: scaleY(0.12); }
+}
+@keyframes hud-portrait-twinkle { 50% { opacity: 0.35; } }
+
+/* ---------- short viewports ---------- */
+@media (max-height: 560px) {
+  .hud-dlg-scene { --hud-dlg-bar: 40px; --hud-dlg-gap: 14px; }
+  .hud-panel.hud-dlg-box { min-height: 128px; padding: 24px 24px 18px 138px; }
+  .hud-panel.hud-dlg-box--narrator { min-height: 96px; padding-left: 26px; }
+  .hud-dlg-portrait { left: 12px; bottom: 10px; width: 112px; height: 136px; }
+  .hud-dlg-plate { left: 126px; }
+  .hud-dlg-line { font-size: 18px; }
+  .hud-panel.hud-dlg-choice { font-size: 16px; padding-top: 6px; padding-bottom: 6px; }
+}
+
+/* ---------- compact (<= 640 px wide, e.g. Studio's live-preview iframe): no letterbox ---------- */
+@media (max-width: 640px) {
+  /* --hud-dlg-bar 0 + gap keeps the box clear of the attribution line (bottom: 10px, may wrap). */
+  .hud-dlg-scene { --hud-dlg-bar: 0px; --hud-dlg-gap: 44px; }
+  .hud-dlg-bar { display: none; }
+  .hud-dlg-leave {
+    top: 10px;
+    right: 10px;
+    padding: 4px 10px 4px 4px;
+    border: 2.5px solid var(--hud-ink);
+    border-radius: 12px;
+    background: var(--hud-paper);
+    color: var(--hud-ink);
+    box-shadow: var(--hud-shadow);
+  }
+  .hud-dlg-leave:hover { color: var(--hud-ink); }
+  .hud-dlg-leave .hud-key { background: var(--hud-ink); color: var(--hud-paper); min-width: 22px; height: 22px; }
+  .hud-panel.hud-dlg-box { min-height: 104px; padding: 20px 14px 18px 96px; border-radius: 18px; }
+  .hud-panel.hud-dlg-box--narrator { min-height: 80px; padding-left: 16px; }
+  .hud-dlg-portrait { left: 8px; bottom: 8px; width: 82px; height: 100px; }
+  .hud-dlg-plate { left: 84px; top: -18px; max-width: calc(100% - 96px); padding: 2px 11px 3px; }
+  .hud-dlg-box--narrator .hud-dlg-plate { left: 12px; max-width: calc(100% - 24px); }
+  .hud-dlg-plate b { font-size: 16px; }
+  .hud-dlg-plate small { font-size: 11px; }
+  .hud-dlg-line { font-size: 16px; line-height: 1.4; }
+  .hud-dlg-next { right: 14px; bottom: 8px; font-size: 16px; }
+  .hud-dlg-choices { right: 10px; max-width: calc(100% - 20px); gap: 6px; margin-bottom: 26px; }
+  .hud-panel.hud-dlg-choice { font-size: 15px; padding: 6px 10px 6px 30px; }
+  .hud-dlg-cursor { left: 10px; }
+  .hud-dlg-gsw { right: 12px; }
+}
+
+/* ---------- reduced motion ----------
+   hud.css shortens every animation to 0.01ms, which would turn the infinite loops into a strobe:
+   switch them off. Entry/exit animations stay (they just complete instantly, ending visible).
+   The typewriter is JS-driven, so text still appears normally. */
+@media (prefers-reduced-motion: reduce) {
+  .hud-dlg-next,
+  .hud-dlg-next--end,
+  .hud-dlg-choice--on .hud-dlg-cursor,
+  .hud-portrait--talking .hud-portrait-bob,
+  .hud-portrait--spirit .hud-portrait-float,
+  .hud-portrait--talking .hud-portrait-mouth,
+  .hud-portrait-eyes,
+  .hud-portrait-sparkles {
+    animation: none !important;
+  }
+  .hud-panel.hud-dlg-choice { animation-delay: 0s !important; }
+}

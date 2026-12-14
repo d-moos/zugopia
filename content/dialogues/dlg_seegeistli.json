@@ -1,0 +1,46 @@
+{
+  "id": "dlg_seegeistli",
+  "title": "Seegeistli — Lake Zug Water Spirit",
+  "startNodeId": "n1",
+  "nodes": [
+    {
+      "id": "n1",
+      "speakerNpcId": "npc_seegeistli",
+      "mood": "secret",
+      "textKey": "dlg.seegeistli.n1",
+      "choices": [
+        {
+          "id": "c_ring_fork",
+          "textKey": "dlg.seegeistli.c_ring_fork",
+          "conditions": [
+            { "type": "has_item", "itemId": "item_tuning_fork", "minQty": 1 }
+          ],
+          "nextNodeId": "n2"
+        },
+        {
+          "id": "c_ask_who",
+          "textKey": "dlg.seegeistli.c_ask_who",
+          "nextNodeId": "n3"
+        }
+      ]
+    },
+    {
+      "id": "n2",
+      "speakerNpcId": "npc_seegeistli",
+      "mood": "happy",
+      "textKey": "dlg.seegeistli.n2",
+      "effects": [
+        { "type": "give_item", "itemId": "item_lake_chime", "qty": 1 },
+        { "type": "set_flag", "key": "befriended_seegeistli", "value": true }
+      ],
+      "nextNodeId": null
+    },
+    {
+      "id": "n3",
+      "speakerNpcId": "npc_seegeistli",
+      "mood": "curious",
+      "textKey": "dlg.seegeistli.n3",
+      "nextNodeId": null
+    }
+  ]
+}

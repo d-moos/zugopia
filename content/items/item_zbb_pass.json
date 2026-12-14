@@ -1,0 +1,10 @@
+{
+  "id": "item_zbb_pass",
+  "nameKey": "item.zbb_pass.name",
+  "descKey": "item.zbb_pass.desc",
+  "category": "gadget",
+  "icon": "🚋",
+  "stackable": false,
+  "maxStack": 1,
+  "tags": ["gadget", "transit", "zugerberg"]
+}

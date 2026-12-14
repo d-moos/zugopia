@@ -1,0 +1,48 @@
+{
+  "id": "q_kirschtorte_express",
+  "titleKey": "quest.kirschtorte_express.title",
+  "summaryKey": "quest.kirschtorte_express.summary",
+  "category": "transit",
+  "landmark": "Altstadt → Schönegg → Zugerberg",
+  "giverNpcId": "npc_lina",
+  "prerequisites": [],
+  "startStageId": "stage_reach_schoenegg",
+  "stages": [
+    {
+      "id": "stage_reach_schoenegg",
+      "titleKey": "quest.kirschtorte_express.s1.title",
+      "descriptionKey": "quest.kirschtorte_express.s1.desc",
+      "objectives": [
+        {
+          "id": "obj_talk_nori",
+          "textKey": "quest.kirschtorte_express.s1.obj1",
+          "kind": "talk_npc",
+          "targetId": "npc_nori",
+          "markerPos": { "x": 82, "z": 1178, "labelKey": "npc.nori.name" }
+        }
+      ],
+      "nextStageId": "stage_reach_summit"
+    },
+    {
+      "id": "stage_reach_summit",
+      "titleKey": "quest.kirschtorte_express.s2.title",
+      "descriptionKey": "quest.kirschtorte_express.s2.desc",
+      "objectives": [
+        {
+          "id": "obj_visit_zugerberg",
+          "textKey": "quest.kirschtorte_express.s2.obj1",
+          "kind": "visit_zone",
+          "x": 1008,
+          "z": 1938,
+          "radius": 45,
+          "markerPos": { "x": 1008, "z": 1938, "labelKey": "landmark.zugerberg" }
+        }
+      ],
+      "nextStageId": null
+    }
+  ],
+  "rewardItems": [
+    { "itemId": "item_zbb_pass", "qty": 1 }
+  ],
+  "rewardChf": 35
+}

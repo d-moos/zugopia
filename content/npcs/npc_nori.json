@@ -1,0 +1,29 @@
+{
+  "id": "npc_nori",
+  "nameKey": "npc.nori.name",
+  "roleKey": "npc.nori.role",
+  "appearance": {
+    "skinColor": "#f7cfb2",
+    "shirtColor": "#dc2626",
+    "pantsColor": "#1f2937",
+    "hairColor": "#2c221e",
+    "accentColor": "#f8fafc",
+    "hat": "beanie",
+    "portraitEmoji": "🚋",
+    "emissiveSpirit": false
+  },
+  "interactRadius": 7.5,
+  "defaultDialogueId": "dlg_nori_funicular",
+  "conditionalDialogues": [],
+  "schedule": [
+    {
+      "timeSlices": ["morning", "day", "golden", "night"],
+      "location": {
+        "kind": "overworld",
+        "x": 82,
+        "z": 1178,
+        "yaw": 0.4
+      }
+    }
+  ]
+}

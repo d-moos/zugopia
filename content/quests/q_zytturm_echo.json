@@ -1,0 +1,61 @@
+{
+  "id": "q_zytturm_echo",
+  "titleKey": "quest.zytturm_echo.title",
+  "summaryKey": "quest.zytturm_echo.summary",
+  "category": "main",
+  "landmark": "Zytturm & Seepromenade",
+  "giverNpcId": "npc_reto",
+  "prerequisites": [],
+  "startStageId": "stage_visit_kaspar",
+  "stages": [
+    {
+      "id": "stage_visit_kaspar",
+      "titleKey": "quest.zytturm_echo.s1.title",
+      "descriptionKey": "quest.zytturm_echo.s1.desc",
+      "objectives": [
+        {
+          "id": "obj_talk_kaspar",
+          "textKey": "quest.zytturm_echo.s1.obj1",
+          "kind": "talk_npc",
+          "targetId": "npc_kaspar",
+          "markerPos": { "x": -395, "z": -452, "labelKey": "npc.kaspar.name" }
+        }
+      ],
+      "nextStageId": "stage_meet_spirit"
+    },
+    {
+      "id": "stage_meet_spirit",
+      "titleKey": "quest.zytturm_echo.s2.title",
+      "descriptionKey": "quest.zytturm_echo.s2.desc",
+      "objectives": [
+        {
+          "id": "obj_talk_seegeistli",
+          "textKey": "quest.zytturm_echo.s2.obj1",
+          "kind": "talk_npc",
+          "targetId": "npc_seegeistli",
+          "markerPos": { "x": -508, "z": -580, "labelKey": "npc.seegeistli.name" }
+        }
+      ],
+      "nextStageId": "stage_return_chamber"
+    },
+    {
+      "id": "stage_return_chamber",
+      "titleKey": "quest.zytturm_echo.s3.title",
+      "descriptionKey": "quest.zytturm_echo.s3.desc",
+      "objectives": [
+        {
+          "id": "obj_enter_zytturm",
+          "textKey": "quest.zytturm_echo.s3.obj1",
+          "kind": "enter_interior",
+          "targetId": "interior_zytturm_chamber",
+          "markerPos": { "x": -386, "z": -456, "labelKey": "interior.zytturm_chamber.name" }
+        }
+      ],
+      "nextStageId": null
+    }
+  ],
+  "rewardItems": [
+    { "itemId": "item_lake_chime", "qty": 1 }
+  ],
+  "rewardChf": 40
+}

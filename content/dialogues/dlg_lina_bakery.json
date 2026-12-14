@@ -1,0 +1,48 @@
+{
+  "id": "dlg_lina_bakery",
+  "title": "Baker Lina — Konditorei Altstadt",
+  "startNodeId": "n1",
+  "nodes": [
+    {
+      "id": "n1",
+      "speakerNpcId": "npc_lina",
+      "mood": "happy",
+      "textKey": "dlg.lina.n1",
+      "choices": [
+        {
+          "id": "c_deliver",
+          "textKey": "dlg.lina.c_deliver",
+          "nextNodeId": "n2"
+        },
+        {
+          "id": "c_rumor",
+          "textKey": "dlg.lina.c_rumor",
+          "nextNodeId": "n3"
+        },
+        {
+          "id": "c_bye",
+          "textKey": "dlg.common.bye",
+          "nextNodeId": null
+        }
+      ]
+    },
+    {
+      "id": "n2",
+      "speakerNpcId": "npc_lina",
+      "mood": "happy",
+      "textKey": "dlg.lina.n2",
+      "effects": [
+        { "type": "give_item", "itemId": "item_kirschtorte", "qty": 1 },
+        { "type": "start_quest", "questId": "q_kirschtorte_express" }
+      ],
+      "nextNodeId": null
+    },
+    {
+      "id": "n3",
+      "speakerNpcId": "npc_lina",
+      "mood": "curious",
+      "textKey": "dlg.lina.n3",
+      "nextNodeId": null
+    }
+  ]
+}

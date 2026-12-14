@@ -1,0 +1,21 @@
+{
+  "id": "scn_seepromenade_start",
+  "title": "Seepromenade — Fresh Explorer Spawn",
+  "description": "Sunlit Landsgemeindeplatz waterfront right next to Dockmaster Reto.",
+  "tags": ["overworld", "intro", "seepromenade"],
+  "location": {
+    "kind": "overworld",
+    "x": -496,
+    "z": -592,
+    "camDistance": 68
+  },
+  "timeSlice": "day",
+  "weather": "clear",
+  "activeQuests": [],
+  "completedQuests": [],
+  "flags": {},
+  "inventory": [
+    { "itemId": "item_field_camera", "qty": 1 }
+  ],
+  "chf": 25
+}

@@ -1,0 +1,25 @@
+{
+  "id": "scn_zytturm_clockmaker_dialog",
+  "title": "Zytturm — Clockkeeper Dialogue (Golden Hour)",
+  "description": "Boots straight into Kaspar's branching dialogue at Kolinplatz in Golden Hour lighting.",
+  "tags": ["dialogue", "quest", "zytturm", "golden"],
+  "location": {
+    "kind": "overworld",
+    "x": -392,
+    "z": -447,
+    "camDistance": 54
+  },
+  "timeSlice": "golden",
+  "weather": "clear",
+  "activeQuests": [
+    { "questId": "q_zytturm_echo", "stageId": "stage_visit_kaspar" }
+  ],
+  "completedQuests": [],
+  "flags": {},
+  "inventory": [
+    { "itemId": "item_field_camera", "qty": 1 }
+  ],
+  "chf": 25,
+  "openDialogueId": "dlg_kaspar_zytturm",
+  "openDialogueNodeId": "n1"
+}

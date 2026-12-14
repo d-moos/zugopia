@@ -1,0 +1,24 @@
+{
+  "id": "scn_schoenegg_funicular",
+  "title": "Schönegg ZBB — Kirschtorte Express Transit Quest",
+  "description": "Starts at Schönegg Zugerbergbahn Talstation carrying a fresh Kirschtorte for Nori.",
+  "tags": ["transit", "quest", "schoenegg"],
+  "location": {
+    "kind": "overworld",
+    "x": 88,
+    "z": 1184,
+    "camDistance": 66
+  },
+  "timeSlice": "day",
+  "weather": "clear",
+  "activeQuests": [
+    { "questId": "q_kirschtorte_express", "stageId": "stage_reach_schoenegg" }
+  ],
+  "completedQuests": [],
+  "flags": {},
+  "inventory": [
+    { "itemId": "item_field_camera", "qty": 1 },
+    { "itemId": "item_kirschtorte", "qty": 1 }
+  ],
+  "chf": 25
+}

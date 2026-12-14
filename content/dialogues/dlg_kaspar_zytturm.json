@@ -1,0 +1,54 @@
+{
+  "id": "dlg_kaspar_zytturm",
+  "title": "Clockkeeper Kaspar — Zytturm 13th Chime",
+  "startNodeId": "n1",
+  "nodes": [
+    {
+      "id": "n1",
+      "speakerNpcId": "npc_kaspar",
+      "mood": "worried",
+      "textKey": "dlg.kaspar.n1",
+      "choices": [
+        {
+          "id": "c_help",
+          "textKey": "dlg.kaspar.c_help",
+          "nextNodeId": "n2"
+        },
+        {
+          "id": "c_chamber",
+          "textKey": "dlg.kaspar.c_chamber",
+          "nextNodeId": "n3"
+        }
+      ]
+    },
+    {
+      "id": "n2",
+      "speakerNpcId": "npc_kaspar",
+      "mood": "secret",
+      "textKey": "dlg.kaspar.n2",
+      "effects": [
+        { "type": "start_quest", "questId": "q_zytturm_echo" },
+        { "type": "give_item", "itemId": "item_tuning_fork", "qty": 1 },
+        { "type": "set_flag", "key": "met_kaspar", "value": true }
+      ],
+      "nextNodeId": "n2b"
+    },
+    {
+      "id": "n2b",
+      "speakerNpcId": "npc_kaspar",
+      "mood": "happy",
+      "textKey": "dlg.kaspar.n2b",
+      "nextNodeId": null
+    },
+    {
+      "id": "n3",
+      "speakerNpcId": "npc_kaspar",
+      "mood": "curious",
+      "textKey": "dlg.kaspar.n3",
+      "effects": [
+        { "type": "enter_interior", "interiorId": "interior_zytturm_chamber" }
+      ],
+      "nextNodeId": null
+    }
+  ]
+}

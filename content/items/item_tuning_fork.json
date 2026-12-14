@@ -1,0 +1,10 @@
+{
+  "id": "item_tuning_fork",
+  "nameKey": "item.tuning_fork.name",
+  "descKey": "item.tuning_fork.desc",
+  "category": "key_item",
+  "icon": "🔔",
+  "stackable": false,
+  "maxStack": 1,
+  "tags": ["quest", "zytturm", "folklore"]
+}

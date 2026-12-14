@@ -1,0 +1,29 @@
+{
+  "id": "npc_reto",
+  "nameKey": "npc.reto.name",
+  "roleKey": "npc.reto.role",
+  "appearance": {
+    "skinColor": "#f7cfb2",
+    "shirtColor": "#1e5aa8",
+    "pantsColor": "#273449",
+    "hairColor": "#634631",
+    "accentColor": "#facc15",
+    "hat": "captain",
+    "portraitEmoji": "⚓",
+    "emissiveSpirit": false
+  },
+  "interactRadius": 7.5,
+  "defaultDialogueId": "dlg_reto_intro",
+  "conditionalDialogues": [],
+  "schedule": [
+    {
+      "timeSlices": ["morning", "day", "golden", "night"],
+      "location": {
+        "kind": "overworld",
+        "x": -489,
+        "z": -586,
+        "yaw": -0.8
+      }
+    }
+  ]
+}

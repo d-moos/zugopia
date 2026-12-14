@@ -1,0 +1,42 @@
+{
+  "id": "npc_seegeistli",
+  "nameKey": "npc.seegeistli.name",
+  "roleKey": "npc.seegeistli.role",
+  "appearance": {
+    "skinColor": "#bdf4ff",
+    "shirtColor": "#45d0e8",
+    "pantsColor": "#1d8ea8",
+    "hairColor": "#e6fbff",
+    "accentColor": "#fef08a",
+    "hat": "spirit",
+    "portraitEmoji": "💧",
+    "emissiveSpirit": true
+  },
+  "interactRadius": 8.0,
+  "defaultDialogueId": "dlg_seegeistli",
+  "conditionalDialogues": [],
+  "schedule": [
+    {
+      "timeSlices": ["golden", "night"],
+      "conditions": [
+        { "type": "has_item", "itemId": "item_tuning_fork", "minQty": 1 }
+      ],
+      "location": {
+        "kind": "overworld",
+        "x": -508,
+        "z": -580,
+        "yaw": 1.2
+      }
+    },
+    {
+      "timeSlices": ["morning", "day"],
+      "weather": "rain",
+      "location": {
+        "kind": "overworld",
+        "x": -508,
+        "z": -580,
+        "yaw": 1.2
+      }
+    }
+  ]
+}

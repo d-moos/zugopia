@@ -1,0 +1,34 @@
+{
+  "id": "interior_bakery_altstadt",
+  "nameKey": "interior.bakery_altstadt.name",
+  "style": "bakery",
+  "width": 14,
+  "depth": 11,
+  "height": 4.8,
+  "wallColor": "#fbf0dc",
+  "floorColor": "#c59361",
+  "ambientColor": "#fff1d6",
+  "overworldDoor": {
+    "x": -416,
+    "z": -478,
+    "labelKey": "interior.bakery_altstadt.door",
+    "exitX": -419,
+    "exitZ": -475
+  },
+  "spawn": {
+    "x": 0,
+    "z": 3.6
+  },
+  "props": [
+    { "id": "p_rug", "kind": "rug", "x": 0, "z": 1.2, "yaw": 0, "color": "#c94b4b" },
+    { "id": "p_counter", "kind": "counter", "x": 0, "z": -1.8, "yaw": 0, "color": "#8f5a38" },
+    { "id": "p_pastry", "kind": "pastry_case", "x": 2.6, "z": -1.8, "yaw": 0, "color": "#f6c177" },
+    { "id": "p_table1", "kind": "table", "x": -3.8, "z": 1.5, "yaw": 0, "color": "#9c6644" },
+    { "id": "p_chair1", "kind": "chair", "x": -4.9, "z": 1.5, "yaw": 1.57, "color": "#b07d56" },
+    { "id": "p_chair2", "kind": "chair", "x": -2.7, "z": 1.5, "yaw": -1.57, "color": "#b07d56" },
+    { "id": "p_shelf", "kind": "bookshelf", "x": -5.6, "z": -3.6, "yaw": 0, "color": "#7f4f24" },
+    { "id": "p_plant", "kind": "plant", "x": 5.2, "z": 3.4, "yaw": 0, "color": "#3d8b57" },
+    { "id": "p_lantern1", "kind": "lantern", "x": -2.8, "z": -2.4, "yaw": 0, "color": "#ffd27d" },
+    { "id": "p_lantern2", "kind": "lantern", "x": 3.4, "z": -2.4, "yaw": 0, "color": "#ffd27d" }
+  ]
+}

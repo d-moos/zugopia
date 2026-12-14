@@ -1,0 +1,25 @@
+{
+  "id": "scn_zytturm_chamber",
+  "title": "Interior — Zytturm Clockwork Chamber",
+  "description": "Loads straight inside the Zytturm clockwork pocket room at dusk.",
+  "tags": ["interior", "zytturm", "quest"],
+  "location": {
+    "kind": "interior",
+    "interiorId": "interior_zytturm_chamber",
+    "x": 0,
+    "z": 3.4
+  },
+  "timeSlice": "night",
+  "weather": "clear",
+  "activeQuests": [
+    { "questId": "q_zytturm_echo", "stageId": "stage_return_chamber" }
+  ],
+  "completedQuests": [],
+  "flags": { "met_kaspar": true, "befriended_seegeistli": true },
+  "inventory": [
+    { "itemId": "item_field_camera", "qty": 1 },
+    { "itemId": "item_tuning_fork", "qty": 1 },
+    { "itemId": "item_lake_chime", "qty": 1 }
+  ],
+  "chf": 25
+}

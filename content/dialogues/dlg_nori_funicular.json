@@ -1,0 +1,46 @@
+{
+  "id": "dlg_nori_funicular",
+  "title": "Trailkeeper Nori — Schönegg ZBB Talstation",
+  "startNodeId": "n1",
+  "nodes": [
+    {
+      "id": "n1",
+      "speakerNpcId": "npc_nori",
+      "mood": "happy",
+      "textKey": "dlg.nori.n1",
+      "choices": [
+        {
+          "id": "c_show_cake",
+          "textKey": "dlg.nori.c_show_cake",
+          "conditions": [
+            { "type": "has_item", "itemId": "item_kirschtorte", "minQty": 1 }
+          ],
+          "nextNodeId": "n2"
+        },
+        {
+          "id": "c_ask_mountain",
+          "textKey": "dlg.nori.c_ask_mountain",
+          "nextNodeId": "n3"
+        }
+      ]
+    },
+    {
+      "id": "n2",
+      "speakerNpcId": "npc_nori",
+      "mood": "happy",
+      "textKey": "dlg.nori.n2",
+      "effects": [
+        { "type": "give_item", "itemId": "item_zbb_pass", "qty": 1 },
+        { "type": "set_flag", "key": "nori_stamped_pass", "value": true }
+      ],
+      "nextNodeId": null
+    },
+    {
+      "id": "n3",
+      "speakerNpcId": "npc_nori",
+      "mood": "neutral",
+      "textKey": "dlg.nori.n3",
+      "nextNodeId": null
+    }
+  ]
+}

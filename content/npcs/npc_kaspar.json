@@ -1,0 +1,39 @@
+{
+  "id": "npc_kaspar",
+  "nameKey": "npc.kaspar.name",
+  "roleKey": "npc.kaspar.role",
+  "appearance": {
+    "skinColor": "#fbd9bf",
+    "shirtColor": "#5b3a29",
+    "pantsColor": "#2e3640",
+    "hairColor": "#d9dde2",
+    "accentColor": "#d4a438",
+    "hat": "clockmaker",
+    "portraitEmoji": "🕰️",
+    "emissiveSpirit": false
+  },
+  "interactRadius": 7.5,
+  "defaultDialogueId": "dlg_kaspar_zytturm",
+  "conditionalDialogues": [],
+  "schedule": [
+    {
+      "timeSlices": ["morning", "day", "golden"],
+      "location": {
+        "kind": "overworld",
+        "x": -395,
+        "z": -452,
+        "yaw": -0.5
+      }
+    },
+    {
+      "timeSlices": ["night"],
+      "location": {
+        "kind": "interior",
+        "interiorId": "interior_zytturm_chamber",
+        "x": -1.4,
+        "z": -0.6,
+        "yaw": 0.2
+      }
+    }
+  ]
+}

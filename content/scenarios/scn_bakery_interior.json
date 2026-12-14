@@ -1,0 +1,23 @@
+{
+  "id": "scn_bakery_interior",
+  "title": "Interior — Konditorei Altstadt & Baker Lina",
+  "description": "Loads straight inside the pocket bakery diorama speaking with Baker Lina.",
+  "tags": ["interior", "dialogue", "bakery"],
+  "location": {
+    "kind": "interior",
+    "interiorId": "interior_bakery_altstadt",
+    "x": 0,
+    "z": 1.6
+  },
+  "timeSlice": "morning",
+  "weather": "clear",
+  "activeQuests": [],
+  "completedQuests": [],
+  "flags": {},
+  "inventory": [
+    { "itemId": "item_field_camera", "qty": 1 }
+  ],
+  "chf": 25,
+  "openDialogueId": "dlg_lina_bakery",
+  "openDialogueNodeId": "n1"
+}

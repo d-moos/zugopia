@@ -1,0 +1,26 @@
+/* HUD shell: root layer + always-visible data attribution. */
+#rpg-ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.hud-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+/* z-order inside .hud-root: explore chrome 10 · radar 12 · quest banner 20 · dialogue 30 · book 40 · dev layer 50 · attribution 60 */
+.hud-attribution {
+  position: absolute;
+  right: var(--hud-edge);
+  bottom: 10px;
+  z-index: 60;
+  font: 700 11px var(--hud-font);
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}

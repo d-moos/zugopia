@@ -1,0 +1,63 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#canvas-container {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: "Nunito", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: #9ad8f5;
+  user-select: none;
+}
+
+#canvas-container canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#loading-screen {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(180deg, #98dcff 0%, #dff5ff 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 50;
+  transition: opacity 0.45s ease;
+}
+
+#loading-screen.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.loader-card {
+  background: #fffcf5;
+  border: 3px solid #ffffff;
+  border-radius: 26px;
+  padding: 28px 36px;
+  text-align: center;
+  box-shadow: 0 18px 40px rgba(40, 80, 120, 0.16);
+}
+
+.loader-icon {
+  font-size: 42px;
+  margin-bottom: 8px;
+}
+
+.loader-card h2 {
+  font-size: 20px;
+  color: #2c3539;
+  margin-bottom: 6px;
+}
+
+.loader-card p {
+  font-size: 13px;
+  color: #62727b;
+}

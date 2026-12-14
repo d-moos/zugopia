@@ -1,0 +1,372 @@
+/* Explore-mode HUD chrome (design/hud-mockup.html: #loc, #area, #tracker, #prompt, #slots, #chf, #hints).
+   hud.css is injected after this file, so rules that override a primitive (.hud-panel, .hud-key, .hud-btn)
+   use a compound selector to win on specificity.
+   One transform owner per element: slots/wrappers own position + the .hud-hidden slide,
+   inner elements own keyframe animations (float, flash, pop). */
+
+.hud-ex {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+/* Hidden groups keep their last content mounted for the slide-out: make sure nothing inside stays clickable. */
+.hud-ex .hud-hidden,
+.hud-ex .hud-hidden * { pointer-events: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  /* hud.css shortens all animations to ~0 ms, which would jump the area title straight to opacity 0. */
+  .hud-ex .hud-ex-area { animation: none; opacity: 1; }
+}
+
+/* ---- 1. Location chip ---------------------------------------------------------------------- */
+
+.hud-panel.hud-ex-loc {
+  position: absolute;
+  left: var(--hud-edge);
+  top: 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(440px, calc(100vw - 240px));
+  padding: 7px 16px 7px 7px;
+  border-radius: 999px;
+}
+.hud-ex-loc.hud-hidden { transform: translateY(-30px); }
+
+.hud-ex-badge {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid var(--hud-ink);
+  display: grid;
+  place-items: center;
+  background: #ffe9a6;
+  color: var(--hud-on-gold);
+}
+.hud-ex-badge.hud-ex-tod-morning { background: #ffd9b8; }
+.hud-ex-badge.hud-ex-tod-golden { background: #ffc98a; }
+.hud-ex-badge.hud-ex-tod-night { background: #33467a; }
+.hud-ex-badge.hud-ex-tod-rain { background: #b9cfdb; }
+
+.hud-ex-loc-text { min-width: 0; }
+.hud-ex-loc-name {
+  font: 600 18px var(--hud-display);
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud-ex-loc-sub {
+  font: 700 12.5px var(--hud-font);
+  color: var(--hud-ink-2);
+  white-space: nowrap;
+}
+.hud-btn.hud-ex-exit {
+  flex: none;
+  margin-left: 4px;
+  padding: 3px 14px;
+  font-size: 14px;
+  border-radius: 999px;
+  border-width: 2.5px;
+}
+
+/* ---- 2. Area title ------------------------------------------------------------------------- */
+
+.hud-ex-area {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: clamp(160px, 24vh, 230px);
+  text-align: center;
+  color: #fff;
+  pointer-events: none;
+  opacity: 0;
+  animation: hud-ex-area 3.6s ease forwards;
+  transition: opacity 0.3s;
+}
+.hud-ex-area.hud-ex-area-off { visibility: hidden; }
+.hud-ex-area-title {
+  font: 600 clamp(36px, 5.2vw, 54px) var(--hud-display);
+  line-height: 1.1;
+  text-shadow: 0 3px 0 var(--hud-ink), 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.hud-ex-area-rule {
+  width: 220px;
+  max-width: 50vw;
+  margin: 6px auto 8px;
+  border-top: 3px solid #fff;
+  box-shadow: 0 2px 0 var(--hud-ink);
+}
+.hud-ex-area-sub {
+  font: 800 15px var(--hud-font);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+@keyframes hud-ex-area {
+  0% { opacity: 0; letter-spacing: 0.3em; }
+  18%, 70% { opacity: 1; letter-spacing: 0.06em; }
+  100% { opacity: 0; letter-spacing: 0.06em; }
+}
+
+/* ---- 3. Quest tracker ---------------------------------------------------------------------- */
+
+.hud-ex-tracker-slot {
+  position: absolute;
+  right: 26px;
+  top: 204px;
+  width: 250px;
+}
+.hud-ex-tracker-slot.hud-ex-indoor { top: 22px; }
+.hud-ex-tracker-slot.hud-hidden { transform: translateX(60px); }
+
+.hud-panel.hud-ex-tracker {
+  padding: 10px 14px 11px;
+  border-radius: 16px;
+}
+.hud-ex-tracker.hud-ex-clickable { pointer-events: auto; cursor: pointer; }
+.hud-ex-tracker.hud-ex-flash { animation: hud-ex-flash 0.7s 2; }
+@keyframes hud-ex-flash {
+  50% { background: var(--hud-highlight); transform: scale(1.04); }
+}
+.hud-label.hud-ex-tracker-lbl { font-size: 11.5px; }
+.hud-ex-tracker-title {
+  font: 600 16.5px var(--hud-display);
+  line-height: 1.15;
+  margin: 1px 0 5px;
+}
+.hud-ex-obj {
+  display: flex;
+  gap: 8px;
+  font: 700 13.5px var(--hud-font);
+  line-height: 1.3;
+  color: var(--hud-ink-2);
+}
+.hud-ex-box {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 2.5px solid var(--hud-ink);
+  border-radius: 5px;
+  background: var(--hud-card);
+}
+.hud-ex-dist {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  font: 800 12.5px var(--hud-font);
+  color: var(--hud-lake-2);
+}
+
+/* ---- 4. Vehicle + bag row ------------------------------------------------------------------ */
+
+.hud-ex-row {
+  position: absolute;
+  left: var(--hud-edge);
+  bottom: 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hud-ex-row.hud-hidden { transform: translateY(40px); }
+
+.hud-panel.hud-ex-slot {
+  position: relative;
+  flex: none;
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  pointer-events: auto;
+  font: 600 17px var(--hud-display);
+  color: var(--hud-ink);
+  transition: transform 0.15s, background 0.2s;
+}
+.hud-panel.hud-ex-slot:hover { transform: translateY(-2px); }
+.hud-panel.hud-ex-slot:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(59, 42, 30, 0.33); }
+.hud-panel.hud-ex-slot.hud-ex-on { background: var(--hud-gold); color: var(--hud-on-gold); }
+
+.hud-key.hud-ex-slot-key {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  font-size: 11px;
+}
+.hud-ex-item-icon { font-size: 26px; line-height: 1; }
+.hud-ex-qty {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  border: 2.5px solid var(--hud-ink);
+  border-radius: 999px;
+  background: var(--hud-card);
+  font: 800 11px var(--hud-font);
+}
+.hud-panel.hud-ex-slot.hud-ex-more { background: var(--hud-paper-2); }
+
+.hud-panel.hud-ex-chf {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px 6px 8px;
+  border-radius: 999px;
+  font: 600 17px var(--hud-display);
+}
+.hud-ex-chf small { font: 800 12px var(--hud-font); }
+
+/* Vehicle control hint: one line just above the row. */
+.hud-ex-vhint {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 12px);
+  display: flex;
+  gap: 12px;
+  white-space: nowrap;
+  font: 800 13px var(--hud-font);
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+}
+.hud-ex-vhint-item { display: flex; align-items: center; gap: 6px; }
+.hud-ex-vhint .hud-key { text-shadow: none; }
+
+/* ---- 5. Interact prompt -------------------------------------------------------------------- */
+
+.hud-ex-prompt-slot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 150px;
+  display: flex;
+  justify-content: center;
+}
+.hud-ex-prompt-slot.hud-hidden { transform: translateY(30px); }
+.hud-ex-float { animation: hud-ex-float 1.8s ease-in-out infinite; }
+@keyframes hud-ex-float { 50% { transform: translateY(-5px); } }
+
+.hud-panel.hud-ex-prompt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, 92vw);
+  padding: 8px 20px 8px 9px;
+  border-radius: 999px;
+  font: 600 17px var(--hud-display);
+  color: var(--hud-ink);
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  animation: hud-ex-pop 0.35s var(--hud-ease-pop);
+}
+.hud-panel.hud-ex-prompt:hover { background: var(--hud-hover); }
+.hud-panel.hud-ex-prompt .hud-key { flex: none; }
+.hud-ex-prompt-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }
+.hud-ex-prompt-sub { font: 700 12.5px var(--hud-font); color: var(--hud-ink-2); }
+@keyframes hud-ex-pop {
+  0% { transform: scale(0.7); opacity: 0; }
+  100% { transform: none; opacity: 1; }
+}
+
+/* ---- 6. Key hints -------------------------------------------------------------------------- */
+
+.hud-ex-hints {
+  position: absolute;
+  right: var(--hud-edge);
+  bottom: 38px;
+  display: flex;
+  gap: 14px;
+}
+.hud-ex-hints.hud-hidden { transform: translateY(30px); }
+.hud-ex-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  pointer-events: auto;
+  font: 800 13px var(--hud-font);
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+}
+.hud-ex-hint .hud-key { text-shadow: none; }
+.hud-ex-hint:hover { color: #ffe9a6; }
+
+/* ---- 7. Toasts (own layer above the book) -------------------------------------------------- */
+
+.hud-ex-toasts {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 18px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.hud-ex-toasts.hud-ex-toasts-low { top: 84px; }
+.hud-panel.hud-ex-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, 86vw);
+  padding: 5px 16px 5px 10px;
+  border-radius: 999px;
+  font: 600 15px var(--hud-display);
+  animation:
+    hud-ex-toast-in 0.4s var(--hud-ease-pop),
+    hud-ex-toast-out 0.35s ease-in 3.2s forwards;
+}
+.hud-ex-toast-emoji { font-size: 17px; line-height: 1; }
+@keyframes hud-ex-toast-in {
+  0% { opacity: 0; transform: translateY(-18px) scale(0.9); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes hud-ex-toast-out {
+  100% { opacity: 0; transform: translateY(-10px); }
+}
+
+/* ---- 8. Narrow viewports (Studio live-preview iframe) -------------------------------------- */
+
+@media (max-width: 640px) {
+  .hud-ex-tracker-slot,
+  .hud-ex-hints,
+  .hud-ex-row,
+  .hud-ex-area { display: none; }
+
+  .hud-panel.hud-ex-loc {
+    left: 10px;
+    top: 10px;
+    gap: 7px;
+    max-width: calc(100vw - 20px);
+    padding: 4px 12px 4px 4px;
+    border-width: 2.5px;
+  }
+  .hud-ex-badge { width: 30px; height: 30px; border-width: 2.5px; }
+  .hud-ex-badge svg { width: 18px; height: 18px; }
+  .hud-ex-loc-name { font-size: 15px; }
+  .hud-ex-loc-sub { font-size: 11px; }
+  .hud-btn.hud-ex-exit { padding: 2px 10px; font-size: 13px; }
+
+  .hud-ex-prompt-slot { bottom: 64px; }
+  .hud-panel.hud-ex-prompt { font-size: 15px; padding: 6px 14px 6px 7px; }
+
+  .hud-ex-toasts { top: 62px; }
+  .hud-panel.hud-ex-toast { font-size: 13.5px; }
+}

@@ -1,0 +1,30 @@
+{
+  "id": "npc_lina",
+  "nameKey": "npc.lina.name",
+  "roleKey": "npc.lina.role",
+  "appearance": {
+    "skinColor": "#ffe0c7",
+    "shirtColor": "#e85d75",
+    "pantsColor": "#475569",
+    "hairColor": "#5c3317",
+    "accentColor": "#fff7ed",
+    "hat": "baker",
+    "portraitEmoji": "🍰",
+    "emissiveSpirit": false
+  },
+  "interactRadius": 5.5,
+  "defaultDialogueId": "dlg_lina_bakery",
+  "conditionalDialogues": [],
+  "schedule": [
+    {
+      "timeSlices": ["morning", "day", "golden", "night"],
+      "location": {
+        "kind": "interior",
+        "interiorId": "interior_bakery_altstadt",
+        "x": 0,
+        "z": -3.1,
+        "yaw": 0
+      }
+    }
+  ]
+}

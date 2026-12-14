@@ -1,0 +1,15 @@
+{
+  "preset": "cream",
+  "dialoguePlacement": "bottom-center",
+  "dialogueMaxWidth": 740,
+  "dialogueBottomOffset": 66,
+  "dialogueRadius": 22,
+  "dialogueFontScale": 1,
+  "dialogueOpacity": 0.97,
+  "portraitSize": 52,
+  "questCardAnchor": "top-left",
+  "questCardWidth": 260,
+  "questCardTopOffset": 178,
+  "interactPromptBottom": 104,
+  "accentColor": "#f59e0b"
+}

@@ -1,0 +1,54 @@
+{
+  "id": "dlg_reto_intro",
+  "title": "Dockmaster Reto — Seepromenade Welcome",
+  "startNodeId": "n1",
+  "nodes": [
+    {
+      "id": "n1",
+      "speakerNpcId": "npc_reto",
+      "mood": "happy",
+      "textKey": "dlg.reto.n1",
+      "choices": [
+        {
+          "id": "c_ask_chime",
+          "textKey": "dlg.reto.c_ask_chime",
+          "nextNodeId": "n2"
+        },
+        {
+          "id": "c_ask_bakery",
+          "textKey": "dlg.reto.c_ask_bakery",
+          "nextNodeId": "n3"
+        },
+        {
+          "id": "c_bye",
+          "textKey": "dlg.common.bye",
+          "nextNodeId": null
+        }
+      ]
+    },
+    {
+      "id": "n2",
+      "speakerNpcId": "npc_reto",
+      "mood": "curious",
+      "textKey": "dlg.reto.n2",
+      "effects": [
+        { "type": "start_quest", "questId": "q_zytturm_echo" }
+      ],
+      "nextNodeId": "n2b"
+    },
+    {
+      "id": "n2b",
+      "speakerNpcId": "npc_reto",
+      "mood": "neutral",
+      "textKey": "dlg.reto.n2b",
+      "nextNodeId": null
+    },
+    {
+      "id": "n3",
+      "speakerNpcId": "npc_reto",
+      "mood": "happy",
+      "textKey": "dlg.reto.n3",
+      "nextNodeId": null
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+{
+ "source": "swisstopo swissBATHY3D (swissbathy3d_zugersee, 1 m ESRI ASCII, LV95/LN02)",
+ "cols": 376,
+ "rows": 613,
+ "step": 8.0,
+ "minX": -3000.0,
+ "minZ": -2200.0,
+ "lakeLevel": 413.72,
+ "encoding": "uint16 LE; 0 = no data; depth_m = v / 100 - 10 (below lake level)",
+ "depthOffset": -10.0,
+ "depthScale": 0.01,
+ "deepestInWorld": {
+  "zMasl": 339.08,
+  "depth": 74.64,
+  "local": [
+   -1499.5,
+   2499.5
+  ],
+  "lv95": [
+   2680500.5,
+   1221500.5
+  ]
+ },
+ "deepestInBakeBox": 106.88,
+ "datumChecks": {
+  "bathyAtTlmShore": {
+   "n": 7475,
+   "median": 413.76,
+   "p10": 413.05,
+   "p90": 414.59
+  },
+  "bathyMinusAlti": {
+   "nOverlap": 2368102,
+   "nDryShoreStrip": 34972,
+   "median": -0.05,
+   "mad": 0.05
+  },
+  "altiOverOpenWater": {
+   "n": 2286065,
+   "median": 413.72,
+   "p1": 413.72,
+   "p99": 413.73
+  }
+ },
+ "shorelineVsTerrain": {
+  "nPoints": 5927,
+  "fracTerrainLandOverSurvey": 0.096,
+  "fracTerrainWaterOverSurvey": 0.154,
+  "medianSigned": 0.0,
+  "medianAbs": 0.0,
+  "p90Abs": 1.27,
+  "p99Abs": 2.95,
+  "maxAbs": 6.24,
+  "worst": [
+   {
+    "at": [
+     -477,
+     -436
+    ],
+    "offset": -6.2
+   },
+   {
+    "at": [
+     -1008,
+     -1048
+    ],
+    "offset": -6.1
+   },
+   {
+    "at": [
+     -995,
+     1447
+    ],
+    "offset": -5.0
+   },
+   {
+    "at": [
+     -762,
+     -1045
+    ],
+    "offset": -4.1
+   },
+   {
+    "at": [
+     -918,
+     1302
+    ],
+    "offset": -3.9
+   },
+   {
+    "at": [
+     -631,
+     432
+    ],
+    "offset": -3.7
+   },
+   {
+    "at": [
+     -760,
+     955
+    ],
+    "offset": 3.3
+   },
+   {
+    "at": [
+     -1288,
+     -1273
+    ],
+    "offset": -3.0
+   }
+  ],
+  "seepromenade150m": {
+   "n": 392,
+   "medianSigned": 0.0,
+   "medianAbs": 0.0,
+   "p90Abs": 1.29,
+   "maxAbs": 2.19,
+   "maxAt": [
+    -456,
+    -487
+   ],
+   "signedAtMax": 2.19
+  },
+  "harbour150m": {
+   "n": 516,
+   "medianSigned": 0.0,
+   "medianAbs": 0.0,
+   "p90Abs": 1.01,
+   "maxAbs": 6.08,
+   "maxAt": [
+    -1008,
+    -1048
+   ],
+   "signedAtMax": -6.08
+  },
+  "bathyDepthAtTerrainEdge": {
+   "nEdgeCells": 1291,
+   "fracWithBathy": 0.989,
+   "p10": -0.43,
+   "median": 0.46,
+   "p90": 1.67,
+   "p99": 3.21
+  }
+ },
+ "surveyedNodes": 148764
+}

@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zugopia HUD mockup</title>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#3b2a1e; --ink2:#6b5443; --paper:#fff6e0; --paper2:#f3e3bb; --red:#d8473a;
+  --gold:#f2b632; --lake:#39b7c6; --lake2:#2a94a8; --leaf:#74b356; --leaf2:#4f8f3d;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#1d1a17;color:#efe6d6;font-family:Nunito,"Segoe UI",system-ui,sans-serif;padding:18px}
+h1{font-family:Fredoka,Nunito,sans-serif;font-size:20px;font-weight:600}
+.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;max-width:1280px;margin:0 auto 12px}
+.top p{font-size:13px;color:#b9ad9a;flex:1 1 260px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px}
+.tabs button{font:700 13px Nunito,sans-serif;color:#efe6d6;background:#2e2925;border:1.5px solid #4a423a;border-radius:999px;padding:7px 13px;cursor:pointer}
+.tabs button.on{background:var(--gold);color:var(--ink);border-color:var(--gold)}
+.tabs button.cur{border-style:dashed}
+#wrap{max-width:1280px;margin:0 auto;position:relative;border-radius:14px;overflow:hidden;box-shadow:0 10px 40px #0008}
+#stage{width:1280px;height:720px;position:relative;transform-origin:0 0;overflow:hidden;font-family:Nunito,sans-serif;color:var(--ink);user-select:none}
+#notes{max-width:1280px;margin:14px auto 0;font-size:14px;line-height:1.55;color:#d9cdb9;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+#notes div{background:#2a2521;border-radius:10px;padding:10px 14px}
+#notes b{color:var(--gold);display:block;font-family:Fredoka,sans-serif;font-weight:600;margin-bottom:2px}
+
+/* world backdrop */
+#world{position:absolute;inset:0;transition:transform .9s cubic-bezier(.3,.8,.3,1);transform-origin:44% 88%}
+#stage[data-state=talk] #world{transform:scale(1.28)}
+#stage[data-state=map] #world{filter:blur(5px) brightness(.7)}
+.tilt{position:absolute;left:0;right:0;height:150px;backdrop-filter:blur(4px);pointer-events:none}
+.tilt.t{top:0;-webkit-mask:linear-gradient(#000,transparent);mask:linear-gradient(#000,transparent)}
+.tilt.b{bottom:0;-webkit-mask:linear-gradient(transparent,#000);mask:linear-gradient(transparent,#000)}
+.bob{animation:bob 1.6s ease-in-out infinite}
+@keyframes bob{50%{transform:translateY(-3px)}}
+
+/* shared toy-panel look */
+.pnl{background:var(--paper);border:3px solid var(--ink);border-radius:18px;box-shadow:0 5px 0 #3b2a1e55}
+.fx{transition:opacity .35s,transform .45s cubic-bezier(.3,1.3,.5,1)}
+.hide{opacity:0!important;pointer-events:none!important}
+.key{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 7px;border-radius:8px;background:var(--ink);color:var(--paper);font:800 13px Nunito,sans-serif;box-shadow:0 2px 0 #0005}
+.dsp{font-family:Fredoka,Nunito,sans-serif}
+
+/* explore HUD */
+#loc{position:absolute;left:24px;top:22px;display:flex;align-items:center;gap:10px;padding:8px 16px 8px 8px;border-radius:999px}
+#loc.hide{transform:translateY(-30px)}
+#loc .sun{width:38px;height:38px;border-radius:50%;background:var(--gold);border:3px solid var(--ink);display:grid;place-items:center;font-size:19px}
+#loc b{font:600 18px Fredoka,sans-serif;display:block;line-height:1.1}
+#loc small{font-size:12.5px;font-weight:700;color:var(--ink2)}
+#radar{position:absolute;right:26px;top:22px;width:164px;height:164px}
+#radar.hide,#tracker.hide{transform:translateX(60px)}
+#radar .disc{position:absolute;inset:0;border-radius:50%;border:4px solid var(--ink);overflow:hidden;box-shadow:0 5px 0 #3b2a1e55;background:var(--leaf)}
+#radar .n{position:absolute;left:50%;top:-11px;transform:translateX(-50%);width:26px;height:26px;border-radius:50%;background:var(--red);color:#fff;border:3px solid var(--ink);font:700 13px Fredoka,sans-serif;display:grid;place-items:center}
+#radar .mkey{position:absolute;right:-4px;bottom:-2px}
+#qmark{transform-box:fill-box;transform-origin:center;animation:ping 1.2s ease-in-out infinite}
+@keyframes ping{50%{transform:scale(1.35)}}
+#tracker{position:absolute;right:26px;top:204px;width:250px;padding:10px 14px 11px;border-radius:16px}
+#tracker .lbl{font:700 11.5px Nunito;letter-spacing:.06em;color:var(--red)}
+#tracker h4{font:600 16.5px Fredoka,sans-serif;line-height:1.15;margin:1px 0 5px}
+#tracker .obj{display:flex;gap:8px;font-size:13.5px;font-weight:700;color:var(--ink2);line-height:1.3}
+#tracker .box{flex:none;width:16px;height:16px;border:2.5px solid var(--ink);border-radius:5px;margin-top:1px}
+#tracker .dist{margin-top:6px;font-size:12.5px;font-weight:800;color:var(--lake2)}
+#tracker.flash{animation:flash .7s 2}
+@keyframes flash{50%{background:#ffe9a6;transform:scale(1.04)}}
+#slots{position:absolute;left:24px;bottom:22px;display:flex;align-items:flex-end;gap:10px}
+#slots.hide{transform:translateY(40px)}
+.slot{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;font-size:26px;position:relative}
+.slot .key{position:absolute;right:-6px;bottom:-6px;min-width:22px;height:22px;font-size:11px}
+.slot.empty{background:#fff6e088;border-style:dashed}
+#chf{padding:6px 14px;border-radius:999px;font:600 16px Fredoka,sans-serif;display:flex;gap:6px;align-items:center}
+#hints{position:absolute;right:24px;bottom:40px;display:flex;gap:14px;font-size:13px;font-weight:800;color:#fff;text-shadow:0 1px 3px #000a}
+#hints span{display:flex;gap:6px;align-items:center}
+#hints.hide{transform:translateY(30px)}
+#attr{position:absolute;right:24px;bottom:12px;font-size:11px;font-weight:700;color:#fffc;text-shadow:0 1px 2px #000a}
+#prompt{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);padding:9px 20px 9px 10px;border-radius:999px;display:flex;gap:10px;align-items:center;font:600 17px Fredoka,sans-serif;cursor:pointer;animation:float 1.8s ease-in-out infinite}
+@keyframes float{50%{margin-bottom:5px}}
+#area{position:absolute;left:0;right:0;top:150px;text-align:center;color:#fff;pointer-events:none;opacity:0}
+#area.go{animation:area 3.6s ease forwards}
+@keyframes area{0%{opacity:0;letter-spacing:.3em}18%,70%{opacity:1;letter-spacing:.06em}100%{opacity:0}}
+#area b{font:600 54px Fredoka,sans-serif;text-shadow:0 3px 0 var(--ink),0 6px 18px #0007;display:block}
+#area i{font:800 15px Nunito;font-style:normal;text-shadow:0 1px 4px #000}
+#area hr{width:220px;margin:4px auto 8px;border:0;border-top:3px solid #fff;box-shadow:0 2px 0 var(--ink)}
+
+/* quest banner */
+#banner{position:absolute;right:26px;top:204px;width:400px;padding:16px 20px 16px 22px;border-radius:20px;transform:translateX(480px);transition:transform .6s cubic-bezier(.2,1.25,.4,1)}
+#banner.in{transform:none}
+#banner .rib{position:absolute;left:-14px;top:-16px;background:var(--red);color:#fff;border:3px solid var(--ink);border-radius:10px;padding:3px 14px;font:600 14px Fredoka,sans-serif;transform:rotate(-4deg);box-shadow:0 3px 0 #3b2a1e55}
+#banner h3{font:600 25px Fredoka,sans-serif;line-height:1.15;min-height:29px;margin:6px 0 6px}
+#banner p{font-size:15px;font-weight:700;color:var(--ink2);line-height:1.4;min-height:63px}
+#banner .seal{position:absolute;right:14px;top:-22px;width:52px;height:52px;border-radius:50%;background:var(--gold);border:3px solid var(--ink);display:grid;place-items:center;font-size:26px;transform:scale(0) rotate(-40deg);transition:transform .5s .5s cubic-bezier(.3,1.8,.5,1)}
+#banner.in .seal{transform:none}
+.caret::after{content:"";display:inline-block;width:9px;height:1em;background:var(--ink);vertical-align:-2px;margin-left:2px;animation:blink .5s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* dialogue */
+.bar{position:absolute;left:0;right:0;height:64px;background:#17120e;transition:transform .5s}
+.bar.t{top:0}.bar.b{bottom:0}
+.bar.t.hide{transform:translateY(-64px);opacity:1!important}.bar.b.hide{transform:translateY(64px);opacity:1!important}
+#dlg{position:absolute;left:50%;bottom:86px;width:860px;margin-left:-430px;padding:30px 30px 22px 178px;border-radius:24px;min-height:164px;cursor:pointer}
+#dlg.hide{transform:translateY(60px)}
+#dlg .plate{position:absolute;left:164px;top:-22px;background:var(--red);color:#fff;border:3px solid var(--ink);border-radius:12px;padding:3px 16px 4px;box-shadow:0 3px 0 #3b2a1e55}
+#dlg .plate b{font:600 19px Fredoka,sans-serif}
+#dlg .plate small{font-size:12.5px;font-weight:700;margin-left:8px;opacity:.9}
+#face{position:absolute;left:18px;bottom:14px;width:140px;height:170px}
+#face svg{width:100%;height:100%;overflow:visible}
+#face.talk svg{animation:bob .45s ease-in-out infinite}
+#mouth{transform-box:fill-box;transform-origin:center}
+#face.talk #mouth{animation:yap .22s steps(2) infinite}
+@keyframes yap{50%{transform:scaleY(.25)}}
+#line{font-size:21px;font-weight:700;line-height:1.45;min-height:92px}
+#line em{font-style:normal;color:var(--red)}
+#next{position:absolute;right:26px;bottom:12px;font-size:20px;color:var(--red);animation:bob .7s ease-in-out infinite}
+#choices{position:absolute;right:30px;bottom:100%;margin-bottom:14px;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+#choices button{font:600 17px Fredoka,sans-serif;color:var(--ink);padding:9px 20px 9px 34px;border-radius:14px;cursor:pointer;position:relative;opacity:0;transform:translateX(40px);animation:cin .35s forwards cubic-bezier(.3,1.3,.5,1)}
+#choices button:nth-child(2){animation-delay:.08s}#choices button:nth-child(3){animation-delay:.16s}
+@keyframes cin{to{opacity:1;transform:none}}
+#choices button:hover{background:#ffe9a6}
+#choices button:hover::before{content:"▶";position:absolute;left:12px;color:var(--red);font-size:13px;top:12px}
+#skip{position:absolute;right:24px;top:20px;color:#fffb;font-size:12.5px;font-weight:800;display:flex;gap:6px;align-items:center}
+
+/* book: map / quests / settings */
+#book{position:absolute;left:70px;top:44px;width:1140px;height:632px;border-radius:26px;padding:22px 26px;display:flex;gap:24px;background:var(--paper)}
+#book.hide{transform:translateY(30px) scale(.96)}
+#btabs{position:absolute;left:40px;top:-24px;display:flex;gap:6px}
+#btabs button{font:600 16px Fredoka,sans-serif;color:var(--ink);background:var(--paper2);border:3px solid var(--ink);border-bottom:0;border-radius:14px 14px 0 0;padding:6px 18px 8px;cursor:pointer}
+#btabs button.on{background:var(--paper);padding-bottom:12px;margin-top:-4px}
+#book .close{position:absolute;right:22px;top:-18px}
+.page{display:none;flex:1;gap:24px;min-width:0}
+.page.on{display:flex}
+#mapbox{flex:none;width:392px;height:588px;border:3px solid var(--ink);border-radius:16px;overflow:hidden;background:#cfe6a8}
+#mapbox svg{width:100%;height:100%;display:block}
+.pin{cursor:pointer}
+.pin text{font:700 8.5px Nunito,sans-serif;fill:var(--ink);paint-order:stroke;stroke:#fff6e0;stroke-width:2.6px}
+.pin.sel circle.d{stroke:var(--red);stroke-width:2.6}
+.side{flex:1;display:flex;flex-direction:column;gap:14px;min-width:0}
+.side h2{font:600 30px Fredoka,sans-serif;line-height:1.1}
+.side p{font-size:15.5px;font-weight:700;color:var(--ink2);line-height:1.45}
+.card{background:#fffdf5;border:2.5px solid var(--ink);border-radius:14px;padding:12px 16px}
+.btn{font:600 16px Fredoka,sans-serif;background:var(--gold);color:var(--ink);border:3px solid var(--ink);border-radius:12px;padding:8px 18px;cursor:pointer;box-shadow:0 3px 0 #3b2a1e55}
+.btn.ghost{background:#fffdf5}
+.legend{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;font-size:13.5px;font-weight:700;color:var(--ink2)}
+.legend i{display:inline-block;width:13px;height:13px;border-radius:50%;border:2px solid var(--ink);margin-right:7px;vertical-align:-2px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:15.5px;font-weight:800;padding:9px 0;border-bottom:2px dashed #3b2a1e33}
+.seg{display:flex;border:2.5px solid var(--ink);border-radius:10px;overflow:hidden}
+.seg span{padding:4px 12px;font-size:13.5px;font-weight:800;background:#fffdf5}
+.seg span.on{background:var(--ink);color:var(--paper)}
+
+/* today's HUD, reproduced */
+#old{position:absolute;inset:0;font-size:11.5px;font-weight:800}
+#old .c{background:#fffbf2ee;border:2px solid #fff;border-radius:999px;padding:4px 10px;box-shadow:0 4px 12px #2d3e5022;white-space:nowrap}
+#old .c.a{background:#2f80ed;color:#fff}
+#old .g{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}
+#old .tc{position:absolute;left:18px;top:16px;background:#fffbf2ee;border:2px solid #fff;border-radius:18px;padding:12px 16px;width:300px}
+#old .q{position:absolute;left:18px;top:200px;width:260px;background:#fffbf2ee;border:2px solid #fff;border-radius:16px;padding:10px 13px}
+#old kbd{background:#1e293b;color:#fff;border-radius:5px;padding:1px 5px;font:800 10.5px Nunito}
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Zugopia HUD mockup</h1>
+  <p>Click through the states. In the talk scene, click or press Space to advance.</p>
+  <div class="tabs" id="tabs">
+    <button data-s="old" class="cur">Today</button>
+    <button data-s="explore">1 Explore</button>
+    <button data-s="talk">2 NPC talks</button>
+    <button data-s="quest">3 Quest slides in</button>
+    <button data-s="map">4 Map and journal</button>
+  </div>
+</div>
+
+<div id="wrap"><div id="stage" data-state="explore">
+
+  <div id="world">
+    <svg viewBox="0 0 1280 720" width="1280" height="720">
+      <rect width="1280" height="720" fill="#8cc467"/>
+      <path d="M0 0H470C440 120 500 220 430 330C380 420 330 520 250 720H0Z" fill="#39b7c6"/>
+      <path d="M470 0C440 120 500 220 430 330C380 420 330 520 250 720" fill="none" stroke="#d9f6f3" stroke-width="14" opacity=".75"/>
+      <path d="M492 0C462 120 524 222 454 334C404 424 356 522 278 720" fill="none" stroke="#e6d3a8" stroke-width="34"/>
+      <path d="M520 0C492 120 556 226 486 340C436 430 392 526 318 720" fill="none" stroke="#c9b68c" stroke-width="5"/>
+      <path d="M560 380L1280 300" stroke="#9aa0a6" stroke-width="30"/><path d="M560 380L1280 300" stroke="#fff" stroke-width="2" stroke-dasharray="14 14"/>
+      <path d="M760 720L820 350" stroke="#d8c7a0" stroke-width="22"/>
+      <g fill="#8a6a45"><rect x="300" y="352" width="140" height="16" rx="3"/><rect x="300" y="344" width="8" height="32"/><rect x="350" y="344" width="8" height="32"/></g>
+      <g><ellipse cx="210" cy="300" rx="70" ry="20" fill="#fff"/><rect x="170" y="270" width="80" height="22" rx="6" fill="#d8473a"/><rect x="200" y="252" width="14" height="20" fill="#3b2a1e"/></g>
+      <g id="houses"></g>
+      <g id="trees"></g>
+      <g class="bob"><ellipse cx="470" cy="452" rx="14" ry="5" fill="#0003"/><rect x="460" y="418" width="20" height="30" rx="9" fill="#2f5d8a"/><circle cx="470" cy="408" r="11" fill="#f1c9a0"/><rect x="458" y="396" width="24" height="8" rx="4" fill="#fff"/></g>
+      <g><ellipse cx="560" cy="476" rx="14" ry="5" fill="#0003"/><rect x="550" y="442" width="20" height="30" rx="9" fill="#d8473a"/><circle cx="560" cy="432" r="11" fill="#f1c9a0"/><circle cx="560" cy="424" r="9" fill="#6b4a2e"/></g>
+    </svg>
+    <div class="tilt t"></div><div class="tilt b"></div>
+  </div>
+
+  <!-- TODAY -->
+  <div id="old" data-in="old">
+    <div class="tc"><div style="font-size:9.5px;color:#f59e0b;letter-spacing:.08em">SWISS OPEN DATA · 4M HIGH-RES DIORAMA</div>
+      <div style="font-size:22px;font-weight:900;margin:2px 0 6px">Zugopia</div>
+      <div style="display:flex;gap:5px;margin-bottom:5px"><span class="c">📍 Seepromenade</span><span class="c">⛰️ 414 m</span></div>
+      <div class="c" style="margin-bottom:5px;display:inline-block">🚌 Nearest stop: Zug, Kolinplatz (182 m)</div><br>
+      <div class="c" style="display:inline-block;background:#1e293b;color:#a7f3d0;border-color:#334155">⚡ 155 FPS · 412k tris · 208 draws</div></div>
+    <div class="q"><div style="font-size:10px;color:#f59e0b;letter-spacing:.08em;display:flex;justify-content:space-between">📜 EXPLORER LOG <span class="c" style="padding:1px 7px">Journal (Tab)</span></div>
+      <div style="font-size:13.5px">Explore Zug &amp; Meet Locals</div>
+      <div style="color:#475569;margin-top:5px">◆ Talk to Dockmaster Reto on Seepromenade or Master Kaspar at Zytturm.</div>
+      <div style="color:#475569;margin-top:5px;display:flex;justify-content:space-between;font-size:10.5px"><span>0/3 quests done</span><span>☀️ Day</span></div></div>
+    <div style="position:absolute;right:18px;top:16px;width:610px;display:flex;flex-direction:column;gap:6px">
+      <div class="g"><span class="c a">⛵ Seepromenade</span><span class="c">🕰️ Zytturm</span><span class="c">🚉 Zug Bahnhof</span><span class="c">🏰 Burg Zug</span><span class="c">🚋 Schönegg (ZBB)</span><span class="c">⛰️ Zugerberg Top</span></div>
+      <div class="g"><span class="c">🚲 Bike (C)</span><span class="c">⛵ Boat (X)</span><span class="c">🚁 Heli (V)</span><span class="c a">🚌 Transit</span><span class="c">🔍+</span><span class="c">🔍−</span><span class="c a">⚡ Balanced</span><span class="c a">📷 Tilt-Shift</span><span class="c">☀️ Daylight</span><span class="c">⛶ Fullscreen</span></div>
+      <div class="g"><span class="c">📜 Journal</span><span class="c">🌐 EN</span><span class="c">☀️ Clear</span><span class="c">💾 Save</span><span class="c">🎬 Scenes (F2)</span><span class="c" style="background:#1e293b;color:#fef3c7">🛠️ Studio ↗</span></div></div>
+    <div style="position:absolute;left:16px;bottom:52px;display:flex;gap:6px"><span class="c" style="border-radius:12px">🪙 20 CHF</span></div>
+    <div class="c" style="position:absolute;left:16px;bottom:14px;display:flex;gap:10px;border-radius:12px"><span><kbd>WASD</kbd> Move</span><span><kbd>E</kbd> Interact</span><span><kbd>Tab</kbd> Journal</span><span><kbd>C</kbd> Bike</span><span><kbd>X</kbd> Boat</span><span><kbd>V</kbd> Heli</span><span><kbd>Space</kbd>/<kbd>F</kbd> Up/Down</span><span><kbd>Shift</kbd> Turbo</span><span><kbd>Q</kbd><kbd>E</kbd>/Drag Rotate</span><span><kbd>Scroll</kbd> Zoom</span></div>
+    <div class="c" style="position:absolute;left:50%;bottom:104px;transform:translateX(-50%);border-color:#f59e0b;font-size:13.5px;padding:8px 18px"><kbd style="background:#f59e0b">E</kbd> Talk to Dockmaster Reto · Harbour</div>
+  </div>
+
+  <!-- PROPOSED -->
+  <div id="area" data-in="explore"><b>Seepromenade</b><hr><i>Stadt Zug · 414 m</i></div>
+
+  <div id="loc" class="pnl fx" data-in="explore quest">
+    <div class="sun">☀️</div><div><b>Seepromenade</b><small>Tuesday · late morning</small></div>
+  </div>
+
+  <div id="radar" class="fx" data-in="explore quest">
+    <div class="disc"><svg viewBox="0 0 100 100" width="100%" height="100%">
+      <rect width="100" height="100" fill="#9ccf78"/>
+      <path d="M0 0H40C36 22 46 36 38 52C32 66 26 82 18 100H0Z" fill="#39b7c6"/>
+      <path d="M44 0C40 22 50 36 42 52C36 66 30 82 22 100" fill="none" stroke="#e6d3a8" stroke-width="5"/>
+      <path d="M46 54L100 46M66 100L72 50" stroke="#fff6e0" stroke-width="3.5"/>
+      <g fill="#d98a5b"><rect x="54" y="30" width="9" height="8" rx="2"/><rect x="68" y="26" width="11" height="9" rx="2"/><rect x="56" y="62" width="9" height="9" rx="2"/><rect x="80" y="60" width="10" height="8" rx="2"/></g>
+      <circle cx="58" cy="57" r="3.4" fill="#fff" stroke="#3b2a1e" stroke-width="1.4"/>
+      <circle cx="72" cy="40" r="3" fill="#2f80ed" stroke="#3b2a1e" stroke-width="1.2"/>
+      <g id="qmark" style="display:none"><path d="M76 79l5 6-5 6-5-6z" fill="#f2b632" stroke="#3b2a1e" stroke-width="1.6"/></g>
+      <path d="M50 43l6 13-6-3-6 3z" fill="#d8473a" stroke="#3b2a1e" stroke-width="1.6" stroke-linejoin="round"/>
+    </svg></div>
+    <div class="n">N</div><span class="key mkey">M</span>
+  </div>
+
+  <div id="tracker" class="pnl fx hide">
+    <div class="lbl">QUEST</div>
+    <h4>The thirteenth chime</h4>
+    <div class="obj"><span class="box"></span><span>Speak with Master Kaspar near Zytturm</span></div>
+    <div class="dist">◆ 178 m south-east</div>
+  </div>
+
+  <div id="banner" class="pnl">
+    <div class="rib">New quest</div><div class="seal">🔔</div>
+    <h3 id="bh"></h3><p id="bp"></p>
+  </div>
+
+  <div id="prompt" class="pnl fx" data-in="explore"><span class="key">E</span>Talk to Reto</div>
+
+  <div id="slots" class="fx" data-in="explore quest">
+    <div class="slot pnl">🚲<span class="key">C</span></div>
+    <div class="slot pnl">⛵<span class="key">X</span></div>
+    <div class="slot pnl empty"><span class="key">1</span></div>
+    <div id="chf" class="pnl">🪙 20 <small style="font:800 12px Nunito">CHF</small></div>
+  </div>
+
+  <div id="hints" class="fx" data-in="explore quest">
+    <span><span class="key">M</span>Map</span><span><span class="key">Tab</span>Journal</span><span><span class="key">Esc</span>Menu</span>
+  </div>
+
+  <div class="bar t fx" data-in="talk"></div><div class="bar b fx" data-in="talk"></div>
+  <div id="skip" class="fx" data-in="talk"><span class="key">Esc</span>Leave</div>
+  <div id="dlg" class="pnl fx" data-in="talk">
+    <div class="plate"><b>Reto</b><small>Dockmaster</small></div>
+    <div id="face"><svg viewBox="0 0 140 170">
+      <ellipse cx="70" cy="166" rx="48" ry="6" fill="#0002"/>
+      <path d="M22 170c0-34 20-50 48-50s48 16 48 50z" fill="#2f5d8a" stroke="#3b2a1e" stroke-width="4"/>
+      <path d="M58 122l12 16 12-16" fill="#fff" stroke="#3b2a1e" stroke-width="3"/>
+      <circle cx="70" cy="76" r="42" fill="#f1c9a0" stroke="#3b2a1e" stroke-width="4"/>
+      <path d="M31 92c4 30 26 34 39 34s35-4 39-34c-10 10-24 12-39 12s-29-2-39-12z" fill="#f4f1ea" stroke="#3b2a1e" stroke-width="4"/>
+      <path d="M26 62c2-30 24-40 44-40s42 10 44 40c-22-10-66-10-88 0z" fill="#22395c" stroke="#3b2a1e" stroke-width="4"/>
+      <path d="M22 62c24-12 72-12 96 0" fill="none" stroke="#3b2a1e" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="70" cy="40" r="6" fill="#f2b632" stroke="#3b2a1e" stroke-width="2.5"/>
+      <circle cx="54" cy="76" r="5" fill="#3b2a1e"/><circle cx="86" cy="76" r="5" fill="#3b2a1e"/>
+      <circle cx="44" cy="88" r="6" fill="#e99a7c" opacity=".7"/><circle cx="96" cy="88" r="6" fill="#e99a7c" opacity=".7"/>
+      <ellipse id="mouth" cx="70" cy="103" rx="9" ry="7" fill="#7a2e22" stroke="#3b2a1e" stroke-width="2.5"/>
+    </svg></div>
+    <div id="line"></div>
+    <div id="next">▼</div>
+    <div id="choices"></div>
+  </div>
+
+  <div id="book" class="pnl fx" data-in="map">
+    <div id="btabs"><button data-p="pmap" class="on">Map</button><button data-p="pquests">Quests</button><button data-p="pset">Settings</button></div>
+    <span class="key close">Esc</span>
+
+    <div class="page on" id="pmap">
+      <div id="mapbox"><svg viewBox="0 0 300 450">
+        <rect width="300" height="450" fill="#cfe6a8"/>
+        <path d="M150 230C200 250 260 300 300 330V450H170C150 380 130 300 150 230Z" fill="#9cc57a"/>
+        <path d="M200 330C230 340 270 370 300 390V450H215Z" fill="#7fae62"/>
+        <path d="M88 0C84 60 100 120 98 145C96 200 78 260 70 330C64 380 50 420 40 450H0V0Z" fill="#7fd3da"/>
+        <path d="M88 0C84 60 100 120 98 145C96 200 78 260 70 330C64 380 50 420 40 450" fill="none" stroke="#fff" stroke-width="2.5" opacity=".8"/>
+        <path d="M130 0C120 40 116 60 115 68C112 110 122 160 118 220C114 300 96 380 84 450" fill="none" stroke="#6b5443" stroke-width="2" stroke-dasharray="5 3"/>
+        <path d="M159 318L251 394" stroke="#d8473a" stroke-width="2.2" stroke-dasharray="2 3"/>
+        <g fill="#e6c9a2" opacity=".75"><path d="M100 40q18-6 34 4l4 60q4 40-2 70l-6 60q-14 6-26-2q6-50 2-90q2-60-6-102z"/><ellipse cx="158" cy="316" rx="16" ry="12"/></g>
+        <text x="30" y="250" font-family="Fredoka,sans-serif" font-size="13" fill="#2a94a8" font-style="italic" transform="rotate(-78 30 250)">Zugersee</text>
+        <text x="222" y="345" font-family="Fredoka,sans-serif" font-size="11" fill="#3d6e2c" font-style="italic">Zugerberg</text>
+        <g id="pins"></g>
+        <g transform="translate(100 141)"><circle r="9" fill="#d8473a" opacity=".25"><animate attributeName="r" values="5;13;5" dur="1.6s" repeatCount="indefinite"/></circle><path d="M0-6l5 11-5-3-5 3z" fill="#d8473a" stroke="#3b2a1e" stroke-width="1.2"/></g>
+        <g transform="translate(272 28)"><circle r="14" fill="#fff6e0" stroke="#3b2a1e" stroke-width="1.5"/><path d="M0-10l4 10h-8z" fill="#d8473a"/><path d="M0 10l4-10h-8z" fill="#3b2a1e"/><text y="-16" text-anchor="middle" font-family="Fredoka" font-size="8" fill="#3b2a1e">N</text></g>
+      </svg></div>
+      <div class="side">
+        <div><div style="font:800 12px Nunito;letter-spacing:.06em;color:var(--red)" id="pk">LANDMARK</div><h2 id="pn"></h2></div>
+        <p id="pd"></p>
+        <div style="display:flex;gap:10px"><button class="btn" id="pgo">Travel here</button><button class="btn ghost">Set waypoint</button></div>
+        <div class="card" style="border-color:var(--red)"><div style="font:800 12px Nunito;letter-spacing:.06em;color:var(--red)">ACTIVE QUEST</div><div class="dsp" style="font-size:19px;font-weight:600">The thirteenth chime</div><p style="font-size:14.5px">☐ Speak with Master Kaspar near Zytturm</p></div>
+        <div class="card" style="margin-top:auto"><div class="legend">
+          <span><i style="background:#d8473a"></i>You</span><span><i style="background:#f2b632"></i>Quest goal</span>
+          <span><i style="background:#fff"></i>Visited landmark</span><span><i style="background:#b9ad9a"></i>Not yet discovered</span>
+          <span><i style="background:#2f80ed"></i>Bus, train and boat stops</span><span><i style="background:#74b356"></i>Hiking trail signposts</span>
+        </div></div>
+      </div>
+    </div>
+
+    <div class="page" id="pquests"><div class="side">
+      <h2>Quests</h2>
+      <div class="card" style="border-color:var(--red)"><div style="font:800 12px Nunito;color:var(--red)">ACTIVE</div><div class="dsp" style="font-size:21px;font-weight:600">The thirteenth chime</div><p style="font-size:14.5px;font-weight:700;color:var(--ink2);margin-top:4px">Dockmaster Reto heard rumours of a mysterious 13th chime at the Zytturm.</p><div style="margin-top:8px;font-size:14.5px;font-weight:800">☑ Meet Reto on the Seepromenade<br>☐ Speak with Master Kaspar near Zytturm</div></div>
+      <div class="card" style="opacity:.6"><div style="font:800 12px Nunito;color:var(--ink2)">RUMOUR</div><div class="dsp" style="font-size:19px;font-weight:600">? ? ?</div><p style="font-size:14px;font-weight:700;color:var(--ink2)">Somebody at the Bahnhof is looking for help.</p></div>
+    </div><div class="side"><h2>Bag</h2>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px">
+        <div class="card" style="text-align:center;font-size:30px">🪙<div style="font-size:13px;font-weight:800">20 CHF</div></div>
+        <div class="card" style="text-align:center;font-size:30px;opacity:.35">?</div><div class="card" style="text-align:center;font-size:30px;opacity:.35">?</div><div class="card" style="text-align:center;font-size:30px;opacity:.35">?</div>
+      </div></div></div>
+
+    <div class="page" id="pset"><div class="side">
+      <h2>Settings</h2>
+      <div class="row">Language<div class="seg"><span class="on">English</span><span>Deutsch</span><span>Schwiizerdütsch</span></div></div>
+      <div class="row">Graphics<div class="seg"><span>Fast</span><span class="on">Balanced</span><span>Ultra</span></div></div>
+      <div class="row">Tilt-shift camera<div class="seg"><span class="on">On</span><span>Off</span></div></div>
+      <div class="row">Text speed<div class="seg"><span>Slow</span><span class="on">Normal</span><span>Instant</span></div></div>
+      <div class="row">Fullscreen<div class="seg"><span>On</span><span class="on">Off</span></div></div>
+      <div style="display:flex;gap:10px;margin-top:8px"><button class="btn">Save game</button><button class="btn ghost">Controls</button><button class="btn ghost">Credits and data sources</button></div>
+    </div><div class="side">
+      <h2>Moved out of the HUD</h2>
+      <p>Everything a player does not need while walking lives here or in the F2 developer layer:</p>
+      <div class="card"><p><b>Here:</b> language, graphics preset, tilt-shift, fullscreen, save, controls list.</p></div>
+      <div class="card"><p><b>Map:</b> the six teleport chips become fast-travel pins.</p></div>
+      <div class="card"><p><b>F2 dev layer:</b> FPS and draw calls, scene launcher, time and weather overrides, Studio link, coordinates.</p></div>
+    </div></div>
+  </div>
+
+  <div id="attr">Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug</div>
+</div></div>
+
+<div id="notes"></div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const stage=$('#stage'), wrap=$('#wrap');
+function fit(){const s=wrap.clientWidth/1280;stage.style.transform='scale('+s+')';wrap.style.height=720*s+'px'}
+addEventListener('resize',fit);fit();
+
+const H=[[620,120,90,70,'#d98a5b'],[740,90,110,80,'#c96f4a'],[900,130,90,70,'#e0a070'],[1040,80,120,90,'#b85c44'],[640,240,100,70,'#e0a070'],[880,440,110,80,'#d98a5b'],[1040,420,100,80,'#c96f4a'],[900,580,110,80,'#e0a070'],[1100,570,100,80,'#d98a5b']];
+$('#houses').innerHTML=H.map(([x,y,w,h,c])=>`<rect x="${x+6}" y="${y+10}" width="${w}" height="${h}" rx="8" fill="#0002"/><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="#f6ead0" stroke="#3b2a1e22" stroke-width="2"/><path d="M${x-4} ${y+h*.5}L${x+w/2} ${y-8}L${x+w+4} ${y+h*.5}Z" fill="${c}"/><path d="M${x+w/2} ${y-8}L${x+w+4} ${y+h*.5}H${x+w/2}Z" fill="#0001"/>`).join('');
+const T=[[560,90],[580,210],[780,220],[820,250],[1000,220],[1180,220],[1220,260],[700,460],[760,500],[1180,470],[540,620],[800,650],[1020,640],[600,330],[1230,120]];
+$('#trees').innerHTML=T.map(([x,y])=>`<ellipse cx="${x+4}" cy="${y+16}" rx="20" ry="7" fill="#0002"/><circle cx="${x}" cy="${y}" r="21" fill="#4f8f3d"/><circle cx="${x-6}" cy="${y-7}" r="12" fill="#74b356"/>`).join('');
+
+let timers=[], accepted=false, typing=null;
+const later=(f,ms)=>timers.push(setTimeout(f,ms));
+function type(el,text,cps,done){
+  let i=0;el.textContent='';el.classList.add('caret');
+  const t={finish(){clearInterval(id);el.innerHTML=text;el.classList.remove('caret');typing=null;done&&done()}};
+  const plain=text.replace(/<[^>]+>/g,'');
+  const id=setInterval(()=>{i++;el.textContent=plain.slice(0,i);if(i>=plain.length)t.finish()},1000/cps);
+  timers.push(id);typing=t;return t;
+}
+
+const NOTES={
+ old:[['What makes it feel technical','Thirty-plus controls on screen at once: FPS and draw calls, six teleports, graphics toggles, a ten-item key legend, a Studio link.'],['Emoji as the icon set','Every label leads with an emoji, so nothing reads as more important than anything else.'],['Key clash','E is both Interact and Rotate in the key legend.']],
+ explore:[['Four corners, one job each','Where am I (top left), where to go (radar, top right), what I carry (bottom left), how to open more (bottom right).'],['Area title','Walking into a new district fades its name in for three seconds, then gets out of the way.'],['Context only','Bike and boat slots appear when usable. The interact prompt names the person, not the system.']],
+ talk:[['Cinematic framing','Letterbox bars slide in, the HUD slides out and the camera pushes in on the speaker.'],['A character who talks','Portrait bobs and the mouth flaps while text types. First press completes the line, second press advances.'],['Choices','Replies stack in from the right once the line finishes. Names in red mark people and places worth remembering.']],
+ quest:[['Slides in from the right','Ribbon, seal stamp, title and objective are typed out, then the banner folds into the small tracker under the radar.'],['Radar reacts','A gold marker pings on the radar edge and points the way while the goal is off-screen.'],['Same motion for updates','Objective ticked, quest complete and item received reuse this slide-in at a smaller size.']],
+ map:[['One book, three tabs','Map, quests and bag, and settings share a single overlay on M, Tab and Esc.'],['Fast travel replaces teleport chips','Landmarks unlock as pins once visited. Undiscovered ones show as grey question marks.'],['Built from data you already ship','Basemap from the 49 chunk splat PNGs, pins from the world manifest, goal from the quest marker position.']]
+};
+const LINES=[
+ 'Grüezi! You look new around here. Welcome to the <em>Seepromenade</em>, finest view of the lake in all of Zug.',
+ 'Sharp ears, have you? <em>Master Kaspar</em> over by the <em>Zytturm</em> says the clocktower has been chiming a mysterious 13th note.',
+ 'Why don\'t you stroll up to <em>Kolinplatz</em> and check in on him?'
+];
+const CH=['I\'ll go and see him.','A 13th chime? Tell me more.','Maybe later.'];
+let li=0, ended=false;
+function say(i){
+  li=i;$('#choices').innerHTML='';$('#next').style.display='none';$('#face').classList.add('talk');
+  type($('#line'),LINES[i],38,()=>{
+    $('#face').classList.remove('talk');
+    if(i<LINES.length-1||ended){$('#next').style.display=''}
+    else{$('#choices').innerHTML=CH.map((c,k)=>`<button class="pnl" data-k="${k}">${c}</button>`).join('')}
+  });
+}
+$('#dlg').addEventListener('click',e=>{
+  const b=e.target.closest('#choices button');
+  if(b){ended=true;LINES[3]=b.dataset.k==='2'?'No rush. The tower isn\'t going anywhere. Well, I hope not.':'Follow the lane past the fish market. You can\'t miss the tower.';say(3);return}
+  advance();
+});
+function advance(){
+  if(stage.dataset.state!=='talk')return;
+  if(typing){typing.finish();return}
+  if(ended&&li===3){setState('quest');return}
+  if(li<LINES.length-1)say(li+1);
+}
+addEventListener('keydown',e=>{if(e.code==='Space'||e.code==='KeyE'){e.preventDefault();advance()}});
+
+function setState(s){
+  timers.forEach(t=>{clearTimeout(t);clearInterval(t)});timers=[];typing=null;
+  stage.dataset.state=s;
+  $$('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.s===s));
+  $$('[data-in]').forEach(el=>el.classList.toggle('hide',!el.dataset.in.split(' ').includes(s)));
+  $('#old').style.display=s==='old'?'':'none';
+  $('#attr').style.display=s==='old'?'none':'';
+  $('#banner').classList.remove('in');
+  $('#tracker').classList.toggle('hide',!(s==='explore'&&accepted));
+  $('#tracker').classList.remove('flash');
+  $('#qmark').style.display=accepted&&(s==='explore'||s==='quest')?'':'none';
+  $('#area').classList.remove('go');
+  $('#notes').innerHTML=NOTES[s].map(([a,b])=>`<div><b>${a}</b>${b}</div>`).join('');
+  if(s==='explore'){void $('#area').offsetWidth;$('#area').classList.add('go')}
+  if(s==='talk'){ended=false;LINES.length=3;later(()=>say(0),550)}
+  if(s==='quest'){
+    $('#bh').textContent='';$('#bp').textContent='';$('#qmark').style.display='none';
+    later(()=>{$('#banner').classList.add('in')},300);
+    later(()=>type($('#bh'),'The thirteenth chime',22,()=>later(()=>type($('#bp'),'Reto heard rumours of a mysterious 13th chime at the Zytturm. Speak with Master Kaspar at Kolinplatz.',45,()=>{
+      $('#qmark').style.display='';
+      later(()=>{$('#banner').classList.remove('in');accepted=true;
+        later(()=>{$('#tracker').classList.remove('hide');$('#tracker').classList.add('flash')},350)},2600);
+    }),250)),950);
+  }
+}
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setState(b.dataset.s)});
+$('#prompt').addEventListener('click',()=>setState('talk'));
+$('#radar').addEventListener('click',()=>setState('map'));
+$('#btabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  $$('#btabs button').forEach(x=>x.classList.toggle('on',x===b));$$('.page').forEach(p=>p.classList.toggle('on',p.id===b.dataset.p))});
+
+const PINS=[
+ {n:'Seepromenade',x:100,y:141,lx:-8,ly:-9,a:'end',v:1,k:'YOU ARE HERE',d:'Landsgemeindeplatz and the lakefront. Wooden piers, the MS Zug steamer and Dockmaster Reto.'},
+ {n:'Zytturm',x:112,y:154,lx:9,ly:-4,a:'start',v:1,q:1,k:'QUEST GOAL · 178 M',d:'The old town clocktower at Kolinplatz. Master Kaspar keeps its gears, and lately it has been striking thirteen.'},
+ {n:'Burg Zug',x:124,y:166,lx:9,ly:6,a:'start',v:1,k:'LANDMARK',d:'Half-timbered keep inside its ring wall, a short walk from St. Oswald.'},
+ {n:'Bahnhof',x:115,y:68,lx:10,ly:3,a:'start',v:1,k:'TRAIN STATION',d:'Glass-and-steel station hall. Trains and most bus lines meet here.'},
+ {n:'Schönegg',x:159,y:318,lx:-9,ly:3,a:'end',v:0,k:'NOT YET DISCOVERED',d:'Somewhere up the hill a funicular is said to start. Walk there once to unlock fast travel.'},
+ {n:'Zugerberg',x:251,y:394,lx:0,ly:-11,a:'middle',v:0,k:'NOT YET DISCOVERED',d:'The summit, 1,038 m. Reach it on foot or by funicular to put it on your map.'}
+];
+$('#pins').innerHTML=PINS.map((p,i)=>`<g class="pin" data-i="${i}" transform="translate(${p.x} ${p.y})"><circle r="12" fill="transparent"/>${p.q?'<path d="M0-9l6 9-6 9-6-9z" fill="#f2b632" stroke="#3b2a1e" stroke-width="1.4" class="d"/>':`<circle class="d" r="5.5" fill="${p.v?'#fff':'#b9ad9a'}" stroke="#3b2a1e" stroke-width="1.6"/>`}${p.v?'':'<text y="3" text-anchor="middle" style="stroke:none;font-size:7.5px">?</text>'}<text x="${p.lx}" y="${p.ly}" text-anchor="${p.a}">${p.v?p.n:'???'}</text></g>`).join('');
+function pick(i){const p=PINS[i];$$('.pin').forEach(g=>g.classList.toggle('sel',g.dataset.i==i));
+  $('#pk').textContent=p.k;$('#pn').textContent=p.v?p.n:'???';$('#pd').textContent=p.d;
+  $('#pgo').style.display=p.v&&i!==0?'':'none'}
+$('#pins').addEventListener('click',e=>{const g=e.target.closest('.pin');if(g)pick(+g.dataset.i)});
+pick(1);
+setState(NOTES[location.hash.slice(1)]?location.hash.slice(1):'explore');
+</script>
+</body>
+</html>

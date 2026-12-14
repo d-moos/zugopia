@@ -1,0 +1,511 @@
+/* Radar (top right) and the Book's map page. Builds on the tokens in hud.css. */
+
+/* ------------------------------------------------------------------ radar */
+.hud-radar {
+  position: absolute;
+  right: calc(var(--hud-edge) + 2px);
+  top: 22px;
+  width: var(--hud-radar-size);
+  height: var(--hud-radar-size);
+  z-index: 12;
+  pointer-events: none;
+}
+.hud-radar.hud-radar-out { transform: translateX(60px); }
+
+.hud-radar-disc {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: 4px solid var(--hud-ink);
+  overflow: hidden;
+  background: #cfe6a8;
+  box-shadow: var(--hud-shadow);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 0.2s var(--hud-ease-pop);
+}
+.hud-radar-disc:hover { transform: scale(1.03); }
+.hud-radar-disc:focus-visible { outline: 3px solid var(--hud-gold); outline-offset: 3px; }
+.hud-radar.hud-hidden .hud-radar-disc { pointer-events: none; }
+
+.hud-radar-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.hud-radar-n {
+  position: absolute;
+  left: 50%;
+  top: -11px;
+  transform: translateX(-50%);
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--hud-red);
+  color: #fff;
+  border: 3px solid var(--hud-ink);
+  font: 700 13px var(--hud-display);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.hud-key.hud-radar-mkey {
+  position: absolute;
+  right: -4px;
+  bottom: -2px;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .hud-radar { display: none; }
+}
+
+/* ------------------------------------------------------------------ map page */
+.hud-map-page {
+  display: flex;
+  flex: 1;
+  gap: 24px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.hud-map-panel {
+  flex: none;
+  position: relative;
+  width: 392px;
+  max-width: 58%;
+  min-height: 0;
+  border: 3px solid var(--hud-ink);
+  border-radius: 16px;
+  overflow: hidden;
+  background: #cfe6a8;
+}
+
+.hud-map-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hud-map-viewport:active { cursor: grabbing; }
+
+.hud-map-image {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Every marker sits at (0, 0) and is moved with translate(); its own content is centred on that point. */
+.hud-map-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.hud-map-off { display: none; }
+
+/* transit stops */
+.hud-map-marker.hud-map-stop::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #2f80ed;
+  border: 1.2px solid var(--hud-ink);
+}
+.hud-map-marker.hud-map-stop.is-big::before {
+  left: -5px;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-width: 2px;
+}
+.hud-map-marker.hud-map-stop.is-train::before,
+.hud-map-marker.hud-map-stop.is-funicular::before,
+.hud-map-marker.hud-map-stop.is-ship::before {
+  border-radius: 3px;
+}
+.hud-map-marker.hud-map-stop.is-selected::before {
+  box-shadow: 0 0 0 2.5px var(--hud-paper), 0 0 0 4.5px var(--hud-red);
+}
+
+/* landmark pins */
+.hud-map-pin-dot {
+  position: absolute;
+  left: -8px;
+  top: -8px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2.5px solid var(--hud-ink);
+  display: grid;
+  place-items: center;
+  font: 700 10px var(--hud-display);
+  line-height: 1;
+  color: var(--hud-paper);
+  transition: transform 0.2s var(--hud-ease-pop);
+}
+.hud-map-pin.is-unknown .hud-map-pin-dot { background: #b9ad9a; }
+.hud-map-pin:hover .hud-map-pin-dot { transform: scale(1.18); }
+.hud-map-pin.is-selected .hud-map-pin-dot {
+  box-shadow: 0 0 0 2.5px var(--hud-paper), 0 0 0 5px var(--hud-red);
+}
+.hud-map-pin-label {
+  position: absolute;
+  left: 12px;
+  top: -9px;
+  white-space: nowrap;
+  font: 800 12px var(--hud-font);
+  line-height: 18px;
+  color: var(--hud-ink);
+  text-shadow:
+    -1.5px -1.5px 0 var(--hud-paper), 1.5px -1.5px 0 var(--hud-paper), -1.5px 1.5px 0 var(--hud-paper),
+    1.5px 1.5px 0 var(--hud-paper), 0 -2px 0 var(--hud-paper), 0 2px 0 var(--hud-paper),
+    -2px 0 0 var(--hud-paper), 2px 0 0 var(--hud-paper);
+}
+.hud-map-pin.is-unknown .hud-map-pin-label { color: var(--hud-ink-2); }
+.hud-map-pin.is-selected .hud-map-pin-label { color: var(--hud-red); }
+.hud-map-pin.is-selected { z-index: 2; }
+
+/* waypoint flag: the pole foot sits on the point */
+.hud-map-flag svg {
+  position: absolute;
+  left: -4px;
+  top: -23px;
+  overflow: visible;
+}
+.hud-map-flag.is-selected svg { transform: scale(1.2); transform-origin: 4px 23px; }
+
+/* quest goal: gold diamond with a soft ping */
+.hud-map-goal { z-index: 3; }
+.hud-map-goal svg {
+  position: absolute;
+  left: -11px;
+  top: -11px;
+  animation: hud-map-ping 1.2s ease-in-out infinite;
+}
+.hud-map-goal-pulse {
+  position: absolute;
+  left: -14px;
+  top: -14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: rgba(242, 182, 50, 0.45);
+  animation: hud-map-ring 1.6s ease-out infinite;
+}
+@keyframes hud-map-ping { 50% { transform: scale(1.25); } }
+@keyframes hud-map-ring {
+  0% { transform: scale(0.4); opacity: 0.9; }
+  100% { transform: scale(1.5); opacity: 0; }
+}
+
+/* player arrow with a soft pulse */
+.hud-map-player { z-index: 4; }
+.hud-map-player-pulse {
+  position: absolute;
+  left: -13px;
+  top: -13px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(216, 71, 58, 0.3);
+  animation: hud-map-ring 1.6s ease-out infinite;
+  pointer-events: none;
+}
+.hud-map-player-arrow {
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  transform-origin: 12px 12px;
+}
+.hud-map-player-arrow svg { display: block; }
+
+/* compass rose */
+.hud-map-compass {
+  position: absolute;
+  right: 10px;
+  top: 8px;
+  pointer-events: none;
+  overflow: visible;
+}
+.hud-map-compass-n {
+  font: 700 11px var(--hud-display);
+  fill: var(--hud-ink);
+  paint-order: stroke;
+  stroke: var(--hud-paper);
+  stroke-width: 3px;
+}
+
+/* zoom controls */
+.hud-map-zoom {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 5;
+}
+.hud-map-ctrl-btn {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 10px;
+  border: 2.5px solid var(--hud-ink);
+  background: var(--hud-card);
+  color: var(--hud-ink);
+  cursor: pointer;
+  box-shadow: 0 3px 0 rgba(59, 42, 30, 0.33);
+  pointer-events: auto;
+}
+.hud-map-ctrl-btn:hover { background: var(--hud-highlight); }
+.hud-map-ctrl-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(59, 42, 30, 0.33); }
+
+/* ------------------------------------------------------------------ side panel */
+.hud-map-side {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.hud-map-title {
+  margin: 2px 0 0;
+  font: 600 30px var(--hud-display);
+  line-height: 1.1;
+  color: var(--hud-ink);
+  overflow-wrap: anywhere;
+}
+.hud-map-subtitle {
+  margin-top: 3px;
+  font: 700 13.5px var(--hud-font);
+  color: var(--hud-ink-2);
+}
+.hud-map-blurb {
+  margin: 0;
+  font: 700 15.5px var(--hud-font);
+  line-height: 1.45;
+  color: var(--hud-ink-2);
+}
+.hud-map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.hud-card.hud-map-quest { border-color: var(--hud-red); }
+.hud-map-quest-title {
+  font: 600 19px var(--hud-display);
+  line-height: 1.2;
+  margin: 1px 0 6px;
+}
+.hud-map-quest-obj {
+  display: flex;
+  gap: 8px;
+  font: 700 14.5px var(--hud-font);
+  line-height: 1.35;
+  color: var(--hud-ink-2);
+}
+.hud-map-quest-box {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 2.5px solid var(--hud-ink);
+  border-radius: 5px;
+}
+.hud-map-quest-dist {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 800 13px var(--hud-font);
+  color: var(--hud-lake-2);
+  cursor: pointer;
+}
+.hud-map-quest-dist:hover { text-decoration: underline; }
+
+.hud-card.hud-map-legend {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 14px;
+  font: 700 13.5px var(--hud-font);
+  color: var(--hud-ink-2);
+}
+.hud-map-legend > span,
+.hud-map-legend-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.hud-map-legend svg { flex: none; }
+.hud-map-legend-dot {
+  flex: none;
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid var(--hud-ink);
+}
+.hud-map-legend-dot.is-visited { background: #fff; }
+.hud-map-legend-dot.is-unknown { background: #b9ad9a; }
+.hud-map-legend-dot.is-stop { background: #2f80ed; }
+
+.hud-map-legend-toggle {
+  grid-column: 1 / -1;
+  padding: 4px 6px 4px 0;
+  border: 0;
+  border-top: 2px dashed rgba(59, 42, 30, 0.2);
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.hud-map-legend-toggle:not(.is-on) { opacity: 0.6; }
+.hud-map-switch {
+  margin-left: auto;
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  border: 2.5px solid var(--hud-ink);
+  background: var(--hud-paper-2);
+  transition: background 0.2s;
+}
+.hud-map-switch::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--hud-ink);
+  transition: transform 0.25s var(--hud-ease-pop);
+}
+.hud-map-legend-toggle.is-on .hud-map-switch { background: var(--hud-leaf); }
+.hud-map-legend-toggle.is-on .hud-map-switch::after { transform: translateX(14px); background: var(--hud-paper); }
+
+/* ------------------------------------------------------------------ narrow viewports */
+@media (max-width: 640px) {
+  .hud-map-page { flex-direction: column; flex: none; gap: 16px; }
+  .hud-map-panel { width: 100%; max-width: none; height: 60vh; min-height: 260px; }
+  .hud-map-side { overflow: visible; }
+  .hud-map-title { font-size: 24px; }
+  .hud-card.hud-map-legend { grid-template-columns: 1fr; }
+}
+
+/* The basemap is always light: everything drawn ON it (pins, labels, compass, zoom buttons) keeps the
+   cream palette whatever the theme preset; the viewport's own border still follows the theme. */
+.hud-map-viewport > * {
+  --hud-ink: #3b2a1e;
+  --hud-ink-2: #6b5443;
+  --hud-paper: #fff6e0;
+  --hud-paper-2: #f3e3bb;
+  --hud-card: #fffdf5;
+  --hud-highlight: #ffe9a6;
+  --hud-hover: #fff0c4;
+  color: var(--hud-ink);
+}
+
+/* official swisstopo place names (mapLabels.ts); click-through so the map still takes waypoints */
+.hud-map-names {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.hud-map-name {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  line-height: 1;
+  font-family: var(--hud-display);
+  font-weight: 600;
+  color: var(--hud-ink);
+  text-shadow:
+    0 0 2px var(--hud-paper),
+    0 0 2px var(--hud-paper),
+    0 0 4px var(--hud-paper),
+    0 0 6px rgba(255, 246, 224, 0.8);
+  will-change: transform;
+}
+.hud-map-name.is-town { font-weight: 700; text-transform: uppercase; letter-spacing: 0.22em; }
+.hud-map-name.is-muni { font-weight: 700; text-transform: uppercase; letter-spacing: 0.24em; color: #7a4f8c; }
+.hud-map-name.is-quarter { font-weight: 700; }
+.hud-map-name.is-district { color: #4d3a2b; }
+.hud-map-name.is-minor { font-style: italic; font-weight: 500; color: var(--hud-ink-2); }
+.hud-map-name.is-poi { font-weight: 600; color: var(--hud-ink-2); }
+.hud-map-name.is-summit { font-weight: 600; color: #5a3f2c; }
+.hud-map-name.is-water { font-style: italic; font-weight: 600; color: #23768c; letter-spacing: 0.06em; }
+.hud-map-name.is-forest { font-style: italic; font-weight: 600; color: #2f5d27; letter-spacing: 0.08em; }
+
+.hud-map-legend-border {
+  flex: none;
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  border-top: 2.5px dashed #8a5a9e;
+}
+
+/* current place name under the radar disc */
+.hud-radar-place {
+  position: absolute;
+  left: 50%;
+  top: calc(100% - 13px); /* on the bottom rim: the quest tracker starts just below the disc */
+  transform: translateX(-50%);
+  max-width: calc(var(--hud-radar-size) - 44px);
+  padding: 2px 10px 3px;
+  border: 2px solid var(--hud-ink);
+  border-radius: 999px;
+  background: var(--hud-paper);
+  font: 700 12px var(--hud-display);
+  color: var(--hud-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}

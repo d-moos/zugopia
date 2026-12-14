@@ -1,0 +1,143 @@
+/* Quest slide-in banner (design/hud-mockup.html #banner).
+   hud.css is injected after this file, so rules that override a primitive (.hud-panel) use a compound selector. */
+
+.hud-qb {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+/* Slot = the tracker's slot under the radar; moves up indoors where there is no radar. */
+.hud-qb-slot {
+  position: absolute;
+  right: 26px;
+  top: 204px;
+  display: flex;
+  justify-content: flex-end;
+}
+.hud-qb-slot.hud-qb-indoor { top: 22px; }
+
+.hud-panel.hud-qb-card {
+  position: relative;
+  width: min(400px, 90vw);
+  padding: 16px 20px 16px 22px;
+  border-radius: 20px;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  transform: translateX(calc(100% + 90px));
+  transition: transform 0.5s cubic-bezier(0.5, 0, 0.75, 0);
+}
+.hud-panel.hud-qb-card.hud-qb-in {
+  transform: none;
+  transition: transform 0.6s cubic-bezier(0.2, 1.25, 0.4, 1);
+}
+.hud-panel.hud-qb-card.hud-qb-updated { width: min(340px, 90vw); padding: 14px 18px 13px 20px; }
+.hud-panel.hud-qb-card.hud-qb-discovered { width: min(290px, 90vw); padding: 14px 18px 12px 20px; }
+
+.hud-qb-rib {
+  position: absolute;
+  left: -14px;
+  top: -16px;
+  background: var(--hud-red);
+  color: #fff;
+  border: 3px solid var(--hud-ink);
+  border-radius: 10px;
+  padding: 3px 14px;
+  font: 600 14px var(--hud-display);
+  transform: rotate(-4deg);
+  box-shadow: 0 3px 0 rgba(59, 42, 30, 0.33);
+  white-space: nowrap;
+}
+.hud-qb-complete .hud-qb-rib { background: var(--hud-leaf); }
+.hud-qb-discovered .hud-qb-rib { background: var(--hud-lake-2); }
+
+.hud-qb-seal {
+  position: absolute;
+  right: 14px;
+  top: -22px;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--hud-gold);
+  color: var(--hud-on-gold);
+  border: 3px solid var(--hud-ink);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 3px 0 rgba(59, 42, 30, 0.33);
+  transform: scale(0) rotate(-40deg);
+  transition: transform 0.25s ease-in;
+}
+.hud-qb-in .hud-qb-seal {
+  transform: none;
+  transition: transform 0.5s 0.5s cubic-bezier(0.3, 1.8, 0.5, 1);
+}
+.hud-qb-complete .hud-qb-seal { background: var(--hud-leaf); }
+.hud-qb-discovered .hud-qb-seal { background: var(--hud-card); }
+.hud-qb-updated .hud-qb-seal,
+.hud-qb-discovered .hud-qb-seal { width: 44px; height: 44px; top: -18px; }
+
+.hud-qb-title {
+  margin: 6px 52px 6px 0;
+  font: 600 25px var(--hud-display);
+  line-height: 1.15;
+  color: var(--hud-ink);
+  overflow-wrap: anywhere;
+}
+.hud-qb-updated .hud-qb-title { font-size: 20px; margin-right: 44px; }
+.hud-qb-discovered .hud-qb-title { font-size: 22px; margin: 6px 44px 2px 0; }
+
+.hud-qb-body {
+  margin: 0;
+  font: 700 15px var(--hud-font);
+  color: var(--hud-ink-2);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.hud-qb-updated .hud-qb-body { font-size: 14px; }
+
+.hud-qb-ghost { visibility: hidden; }
+
+/* Zero-width caret so typed text never shifts or re-wraps. */
+.hud-qb-caret {
+  display: inline-block;
+  position: relative;
+  width: 0;
+  height: 1em;
+  vertical-align: -2px;
+}
+.hud-qb-caret::after {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 0;
+  width: 8px;
+  height: 1em;
+  background: var(--hud-ink);
+  animation: hud-qb-blink 0.5s steps(2) infinite;
+}
+@keyframes hud-qb-blink { 50% { opacity: 0; } }
+
+.hud-qb-reward {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 3px 12px;
+  border: 2.5px solid var(--hud-ink);
+  border-radius: 999px;
+  background: var(--hud-gold);
+  font: 600 15px var(--hud-display);
+  color: var(--hud-on-gold);
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 0.25s, transform 0.4s var(--hud-ease-pop);
+}
+.hud-qb-reward.hud-qb-reward-on { opacity: 1; transform: none; }
+
+@media (max-width: 640px) {
+  /* No tracker in the narrow layout: sit below the compact location chip and the toast stack's first pill. */
+  .hud-qb-slot,
+  .hud-qb-slot.hud-qb-indoor { top: 118px; right: 12px; }
+  .hud-qb-title { font-size: 20px; }
+  .hud-qb-body { font-size: 13.5px; }
+}

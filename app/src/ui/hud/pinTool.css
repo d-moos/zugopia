@@ -1,0 +1,58 @@
+/* Click-to-pin feedback tool: same dark slate as the dev layer. z-index 55 inside .hud-root. */
+
+body.pin-mode #canvas-container canvas { cursor: crosshair; }
+
+.hud-pin-banner,
+.hud-pin-box {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 55;
+  background: #121a2b;
+  color: #d5deef;
+  border: 1px solid #ff2d55;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font: 600 12px/1.4 ui-sans-serif, "Segoe UI", system-ui, sans-serif;
+}
+
+.hud-pin-banner { top: 12px; padding: 6px 14px; white-space: nowrap; }
+
+.hud-pin-box {
+  bottom: 40px;
+  width: 380px;
+  max-width: calc(100vw - 24px);
+  padding: 10px;
+  pointer-events: auto;
+}
+
+.hud-pin-target { margin-bottom: 6px; }
+.hud-pin-target b { text-transform: capitalize; }
+
+.hud-pin-box textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  background: #0d1422;
+  color: #eef3fb;
+  border: 1px solid #3c4d75;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+  user-select: text;
+}
+
+.hud-pin-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.hud-pin-row span { flex: 1; color: #9fb2d6; }
+
+.hud-pin-row button {
+  padding: 4px 10px;
+  border: 1px solid #3c4d75;
+  border-radius: 6px;
+  background: #1b2640;
+  color: #eef3fb;
+  font: inherit;
+  cursor: pointer;
+}
+.hud-pin-row .hud-pin-primary { background: #d61f47; border-color: #ff2d55; }
+.hud-pin-row button:disabled { opacity: 0.5; cursor: default; }

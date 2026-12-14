@@ -1,0 +1,9 @@
+node_modules/
+app/dist/
+data_pipeline/raw/
+data_pipeline/__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+data_pipeline/_backup/
+content/feedback.json

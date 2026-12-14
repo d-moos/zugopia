@@ -1,0 +1,10 @@
+{
+  "id": "item_field_camera",
+  "nameKey": "item.field_camera.name",
+  "descKey": "item.field_camera.desc",
+  "category": "gadget",
+  "icon": "📷",
+  "stackable": false,
+  "maxStack": 1,
+  "tags": ["gadget", "photo", "starter"]
+}

@@ -1,0 +1,10 @@
+{
+  "id": "item_lake_chime",
+  "nameKey": "item.lake_chime.name",
+  "descKey": "item.lake_chime.desc",
+  "category": "collectible",
+  "icon": "✨",
+  "stackable": true,
+  "maxStack": 9,
+  "tags": ["collectible", "folklore", "lake_zug"]
+}

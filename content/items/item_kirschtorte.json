@@ -1,0 +1,10 @@
+{
+  "id": "item_kirschtorte",
+  "nameKey": "item.kirschtorte.name",
+  "descKey": "item.kirschtorte.desc",
+  "category": "key_item",
+  "icon": "🍰",
+  "stackable": true,
+  "maxStack": 3,
+  "tags": ["quest", "zug", "bakery"]
+}
