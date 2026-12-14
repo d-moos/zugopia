@@ -11,6 +11,7 @@ import {
   loadTransitStops,
   MAP_H,
   MAP_IMAGE_URL,
+  MAP_MPP,
   MAP_W,
   mapToWorld,
   type MapStop,
@@ -22,6 +23,7 @@ import { layoutMapLabels } from "./mapLabels";
 import { getPlaceNames, loadPlaceNames, type NamesData } from "./placeNames";
 import { describeBearing, getTrackedQuest } from "./questSelectors";
 import "./map.css";
+import { MAP } from "../../maps";
 
 /** screen = basemapPixel * s + (tx, ty), in panel CSS pixels. */
 interface View {
@@ -37,7 +39,7 @@ type Selection =
   | { kind: "waypoint" }
   | { kind: "stop"; idx: number };
 
-const MAX_SCALE = 3;
+const MAX_SCALE = (3 * MAP_MPP) / 2.5; // css px per image px: the same closest zoom in metres on any map
 const DRAG_THRESHOLD = 4;
 /** Below this distance the player counts as already standing at a fast-travel point. */
 const HERE_RADIUS = 40;
@@ -375,7 +377,7 @@ export const MapPage: React.FC = () => {
     wpLabel = s.name;
   } else {
     kicker = "You are here";
-    title = locationName || "Zug";
+    title = locationName || MAP.label;
     blurb = `${altitude} m above sea level.`;
   }
 

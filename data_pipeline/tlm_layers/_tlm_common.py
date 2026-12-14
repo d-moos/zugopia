@@ -1,28 +1,38 @@
 """Small shared helpers for the swissTLM3D transit plug-in layers (perrons, hafenstege, haltestellen).
 
 Reads only cached raw files and the runtime manifest / heightmap (never writes them).
+The map (world box, raw folder, output folder) comes from region.py (--region <id>).
 """
 import json
 import os
+import sys
 
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPE = os.path.dirname(HERE)
 ROOT = os.path.dirname(PIPE)
-RAW_DIR = os.path.join(PIPE, "raw")
-V4_DIR = os.path.join(ROOT, "app", "public", "data", "v4")
-OUT_DIR = os.path.join(V4_DIR, "tlm")
+sys.path.insert(0, PIPE)
+import region as R  # noqa: E402  (the map being built: --region, see region.py)
 
-ORIGIN_E = 2682000.0
-ORIGIN_N = 1224000.0
-LAKE_LEVEL = 413.72
-MIN_X, MAX_X = -1500.0, 1500.0
-MIN_Z, MAX_Z = -2000.0, 2500.0
+RAW_DIR = R.RAW_DIR
+V4_DIR = R.OUT_DIR      # the map's output folder (app/public/data/<out>, or ZUGOPIA_OUT)
+OUT_DIR = R.TLM_OUT_DIR
+
+ORIGIN_E = R.ORIGIN_E
+ORIGIN_N = R.ORIGIN_N
+LAKE_LEVEL = R.lake_level()
+MIN_X, MAX_X = R.MIN_X, R.MAX_X
+MIN_Z, MAX_Z = R.MIN_Z, R.MAX_Z
 
 
 def load_tlm(name):
-    with open(os.path.join(RAW_DIR, f"tlm3d_{name}_zug_v4.json"), encoding="utf-8") as f:
+    """A cached swissTLM3D layer of this map; a layer that was never fetched has no features."""
+    path = R.tlm_file(name)
+    if not os.path.exists(path):
+        print(f"[tlm] no cache {os.path.basename(path)}: no features")
+        return {"features": []}
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 

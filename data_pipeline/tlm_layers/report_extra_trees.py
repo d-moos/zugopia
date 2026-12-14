@@ -1,10 +1,11 @@
 """
 Counts for the swissTLM3D single-tree merge, without running the build.
 
-Existing trees are read from the CURRENT chunk files app/public/data/v4/chunks/b_*.bin (a snapshot:
-another session may be rewriting them); ground height from app/public/data/v4/terrain_height_4m.bin.
+Existing trees are read from the CURRENT chunk files chunks/b_*.bin of the map's output folder (a snapshot:
+another session may be rewriting them); ground height from its terrain_height_4m.bin. The map comes from
+region.py (--region <id>).
 
-    python data_pipeline\\tlm_layers\\report_extra_trees.py [--force-prepare]
+    python data_pipeline\\tlm_layers\\report_extra_trees.py [--region <id>] [--force-prepare]
 """
 import argparse
 import glob
@@ -20,7 +21,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extra_trees as et  # noqa: E402
 
-APP_DATA = os.path.join(os.path.dirname(os.path.dirname(et.HERE)), "app", "public", "data", "v4")
+APP_DATA = et.R.OUT_DIR
 
 
 def load_chunk_trees():
@@ -39,8 +40,9 @@ def load_chunk_trees():
 
 
 def make_sample_h():
-    a = np.fromfile(os.path.join(APP_DATA, "terrain_height_4m.bin"), dtype="<u2").astype(np.float32) / 50.0 - 10.0
-    rows, cols, step = 1126, 751, 4.0
+    hm = et.R.load_manifest()["meta"]["heightmap"]
+    a = np.fromfile(os.path.join(APP_DATA, "terrain_height_4m.bin"), dtype="<u2").astype(np.float32) / hm["scale"] + hm["offset"]
+    rows, cols, step = hm["rows"], hm["cols"], hm["step"]
     rel = a.reshape(rows, cols)
 
     def sample_h(lx, lz):
@@ -62,7 +64,11 @@ def wgs84_to_lv95(lat, lon):  # same formula as build_v4_zug.py
 
 
 def baumkataster_report(sampler, sample_h):
-    with open(os.path.join(et.RAW_DIR, "baumkataster_zug.geojson"), encoding="utf-8") as f:
+    hits = sorted(glob.glob(et.R.raw("baumkataster_*.geojson")))  # a town's own tree register, where there is one
+    if not hits:
+        print("\n== no Baumkataster (baumkataster_*.geojson) for this map: nothing to compare ==")
+        return
+    with open(hits[0], encoding="utf-8") as f:
         bj = json.load(f)
     rows = []
     for i, feat in enumerate(bj["features"]):
@@ -81,6 +87,9 @@ def baumkataster_report(sampler, sample_h):
         crown = max(3.5, min(crown, 12.5))
         flag = et.species_code(pr.get("typ"), pr.get("pflanzennamebotanisch"))
         rows.append((et.rendered_height(crown, flag), sampler.height_at(x, z, 3.0), flag, crown))
+    if not rows:
+        print("\n== Baumkataster: no tree inside the world ==")
+        return
     a = np.array(rows)
     rh, mh = a[:, 0], a[:, 1]
     seen = mh >= et.MIN_CANOPY_M
@@ -107,7 +116,7 @@ def main():
     sample_h = make_sample_h()
     n_exist = sum(len(v) for v in existing.values())
     print(f"existing trees in chunk files: {n_exist} in {len(existing)} chunks")
-    print("areas: Zugerberg >= 700 m a.s.l.; Schoenegg 520-700 m; below 520 m Oberwil if z > 700 (N < 1223300), else City")
+    print("areas (extra_trees.area_of): " + " ".join((et.area_of.__doc__ or "").split()))
 
     for label, kw in (("uncapped", {"cap_ratio": None}), ("capped (default)", {})):
         st = {}
@@ -119,7 +128,7 @@ def main():
             yy = y if not math.isnan(y) else sample_h(x, z)
             by[et.area_of(x, yy, z)][reason] += 1
         print(f"  {'area':10s} " + " ".join(f"{r:>10s}" for r in ("new", "duplicate", "forest", "felled", "wall", "building", "road/rail", "water/lake", "spawn", "cap")))
-        for area in ("City", "Oberwil", "Schoenegg", "Zugerberg"):
+        for area in sorted(by):  # whatever extra_trees.area_of() names (Zug: City, Oberwil, Schoenegg, Zugerberg)
             print(f"  {area:10s} " + " ".join(f"{by[area][r]:10d}" for r in ("new", "duplicate", "forest", "felled", "wall", "building", "road/rail", "water/lake", "spawn", "cap")))
         flags = Counter(t[4] for v in extra.values() for t in v)
         hs = np.concatenate([np.array(v) for v in st["heights"].values()]) if st["heights"] else np.zeros(0)

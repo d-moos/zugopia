@@ -1,5 +1,5 @@
 """
-Canopy height model (CHM) for the v4 world from swissSURFACE3D Raster minus swissALTI3D.
+Canopy height model (CHM) for a map's world (--region, default zug) from swissSURFACE3D Raster minus swissALTI3D.
 
 Downloads the latest-year swissSURFACE3D Raster GeoTIFF (0.5 m, LZW Float32) for every 1 km tile of
 the world (20 tiles, ~226 MB), reduces each to 2 m by taking the MAX of every 4 x 4 block (the
@@ -27,23 +27,34 @@ import numpy as np
 import requests
 from PIL import Image
 
+import sys
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-RAW_DIR = os.path.join(os.path.dirname(HERE), "raw")
+sys.path.insert(0, os.path.dirname(HERE))
+import region  # noqa: E402
+
+RAW_DIR = region.RAW_DIR
 OUT = os.path.join(RAW_DIR, "swisssurface3d_chm_2m.npz")
 STAC = "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swisssurface3d-raster/items"
 UA = {"User-Agent": "zugopia-pipeline/1.0"}
 
-E0, E1 = 2680500, 2683500
-N0, N1 = 1221500, 1226000  # N0 here = south edge; grid row 0 is the north edge N1
+E0, E1 = int(region.E_MIN), int(region.E_MAX)
+N0, N1 = int(region.N_MIN), int(region.N_MAX)  # N0 here = south edge; grid row 0 is the north edge N1
 CELL = 2.0
 SCALE = 0.25
 
 
 def latest_tiles():
-    r = requests.get(STAC, params={"bbox": "8.49,47.14,8.54,47.19", "limit": 200}, headers=UA, timeout=60)
-    r.raise_for_status()
+    feats, url = [], STAC
+    params = {"bbox": ",".join(f"{v:.5f}" for v in region.wgs84_bbox()), "limit": 100}
+    while url:
+        r = requests.get(url, params=params, headers=UA, timeout=60)
+        r.raise_for_status()
+        d = r.json()
+        feats += d["features"]
+        url, params = next((l["href"] for l in d.get("links", []) if l["rel"] == "next"), None), None
     best = {}
-    for f in r.json()["features"]:
+    for f in feats:
         _, yr, t = f["id"].split("_")
         e, n = map(int, t.split("-"))
         if E0 // 1000 <= e <= (E1 - 1) // 1000 and N0 // 1000 <= n <= (N1 - 1) // 1000:

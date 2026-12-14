@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { GlobalTerrainSampler } from "./types";
+import { GlobalTerrainSampler, type WorldManifest } from "./types";
+import { MAP, type MapOrbit } from "../maps";
 import { createPBRFlagstones } from "../pbrTextures";
 
 export interface HeroZoneSystem {
@@ -15,8 +16,53 @@ export interface HeroZoneSystem {
  * - Paddling white swans swimming gently near the Seepromenade piers
  * - Floating sunlit spring petals / fireflies drifting gently around the player
  */
-export function buildHeroZone(sampler: GlobalTerrainSampler): HeroZoneSystem {
+/**
+ * Where the living details go. A map with hand-placed `ambience` (regions.json) uses that; any other
+ * map gets them from its own data: birds circle over its landmarks, swans paddle on the open water
+ * next to its ship landings, chimney smoke rises over its town landmarks, and it has no quay wall.
+ */
+function ambienceFor(sampler: GlobalTerrainSampler, manifest: WorldManifest) {
+  if (MAP.ambience) {
+    return { quay: MAP.ambience.quay, smoke: MAP.ambience.smoke ?? [], birds: MAP.ambience.birds ?? [], swans: MAP.ambience.swans ?? [] };
+  }
+  const birds: MapOrbit[] = MAP.landmarks.map((l, i) => ({
+    cx: l.x,
+    cz: l.z,
+    r: 80 + ((i * 37) % 40),
+    alt: sampler.standY(l.x, l.z, 0) + (l.kind === "castle" || l.kind === "mountain" ? 62 : 46),
+    speed: (i % 2 ? -1 : 1) * (0.24 + ((i * 13) % 10) * 0.01),
+  }));
+  const swans: MapOrbit[] = [];
+  manifest.transitStops
+    .filter((s) => s.mode === "ship")
+    .forEach((s, i) => {
+      // Open water nearest to the landing: first ring around it with lake under the whole swim circle
+      for (const d of [22, 34, 48]) {
+        let placed = false;
+        for (let k = 0; k < 12 && !placed; k++) {
+          const cx = s.x + Math.cos((k * Math.PI) / 6) * d;
+          const cz = s.z + Math.sin((k * Math.PI) / 6) * d;
+          const wet = [0, 1, 2, 3].every((q) => sampler.isLakeAt(cx + Math.cos(q * 1.57) * 15, cz + Math.sin(q * 1.57) * 15, 0.05));
+          if (wet && sampler.isLakeAt(cx, cz, 0.05)) {
+            swans.push({ cx, cz, r: 13 + (i % 3) * 2, speed: i % 2 ? -0.19 : 0.21 });
+            placed = true;
+          }
+        }
+        if (placed) break;
+      }
+    });
+  const smoke: [number, number, number][] = MAP.landmarks
+    .filter((l) => l.kind === "town")
+    .flatMap((l, i) => [
+      [l.x + 22 + i * 3, 15, l.z - 18] as [number, number, number],
+      [l.x - 26, 17, l.z + 14 + i * 2] as [number, number, number],
+    ]);
+  return { quay: undefined, smoke, birds, swans };
+}
+
+export function buildHeroZone(sampler: GlobalTerrainSampler, manifest: WorldManifest): HeroZoneSystem {
   const group = new THREE.Group();
+  const ambience = ambienceFor(sampler, manifest);
   const dummy = new THREE.Object3D();
 
   // 1. Crisp 3D Stone Lakeside Quay Wall, Bollards & Glowing Vintage Lantern Lamps (City of Zug waterfront!)
@@ -38,8 +84,9 @@ export function buildHeroZone(sampler: GlobalTerrainSampler): HeroZoneSystem {
   });
 
   const rawQuay: { x: number; y: number; z: number }[] = [];
-  for (let z = -1600; z <= 1550; z += 3.2) {
-    for (let x = -1280; x <= -250; x += 1.2) {
+  const quay = ambience.quay;
+  for (let z = quay ? quay.z[0] : 0; quay && z <= quay.z[1]; z += 3.2) {
+    for (let x = quay.x[0]; x <= quay.x[1]; x += 1.2) {
       const h = sampler.sample(x, z);
       if (h >= 0.36) {
         rawQuay.push({ x, y: Math.min(2.2, h), z });
@@ -192,14 +239,7 @@ export function buildHeroZone(sampler: GlobalTerrainSampler): HeroZoneSystem {
   }
 
   // 2. Drifting Cozy Chimney Smoke Puffs over Zug Altstadt (v4 ORIGIN_N = 1224000)!
-  const smokeSources: [number, number, number][] = [
-    [-420, 16, -515],
-    [-392, 18, -435],
-    [-355, 17, -485],
-    [-440, 14, -405],
-    [-320, 20, -380],
-    [-370, 15, -560],
-  ];
+  const smokeSources = ambience.smoke;
   const smokeGeo = new THREE.SphereGeometry(0.65, 8, 6);
   const smokeMat = new THREE.MeshStandardMaterial({
     color: "#ffffff",
@@ -232,15 +272,7 @@ export function buildHeroZone(sampler: GlobalTerrainSampler): HeroZoneSystem {
     phase: number;
   }[] = [];
 
-  const birdOrbits = [
-    { cx: -520, cz: -580, r: 95, alt: 46, speed: 0.34 },
-    { cx: -410, cz: -460, r: 78, alt: 58, speed: -0.28 },
-    { cx: -560, cz: -740, r: 110, alt: 42, speed: 0.26 },
-    { cx: -480, cz: -340, r: 85, alt: 52, speed: 0.31 },
-    { cx: -640, cz: -900, r: 120, alt: 48, speed: -0.24 },
-    { cx: 1020, cz: 1940, r: 95, alt: 575, speed: 0.28 },  // alpine birds circling Zugerberg summit!
-    { cx: -380, cz: -1300, r: 95, alt: 62, speed: 0.3 },   // birds circling Zug Bahnhof & Metalli!
-  ];
+  const birdOrbits = ambience.birds.map((b) => ({ ...b, alt: b.alt ?? 46 }));
 
   birdOrbits.forEach((bo, idx) => {
     const root = new THREE.Group();
@@ -265,12 +297,7 @@ export function buildHeroZone(sampler: GlobalTerrainSampler): HeroZoneSystem {
 
   // 4. Paddling White Toy Swans swimming near the Zug Seepromenade piers (v4 ORIGIN_N = 1224000)!
   const swans: { root: THREE.Group; cx: number; cz: number; r: number; speed: number; phase: number }[] = [];
-  const swanSpots = [
-    { cx: -535, cz: -605, r: 14, speed: 0.22 },
-    { cx: -555, cz: -570, r: 18, speed: -0.18 },
-    { cx: -575, cz: -880, r: 16, speed: 0.2 },
-    { cx: -545, cz: -440, r: 15, speed: -0.21 },
-  ];
+  const swanSpots = ambience.swans;
   swanSpots.forEach((sp, i) => {
     const root = new THREE.Group();
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.55, 12, 10), birdMat);
@@ -357,7 +384,7 @@ export function buildHeroZone(sampler: GlobalTerrainSampler): HeroZoneSystem {
       }
 
       // Floating sunlit petals drifting gently around the player
-      const baseH = Math.max(0.4, sampler.sample(playerX, playerZ));
+      const baseH = sampler.standY(playerX, playerZ, 0.4);
       for (let i = 0; i < petalCount; i++) {
         const p = petalOffsets[i];
         const px = playerX + p.ox + Math.sin(elapsed * 0.45 + p.phase) * 6.0;

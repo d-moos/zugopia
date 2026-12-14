@@ -1,8 +1,8 @@
 """
-swissTLM3D TLM_VERKEHRSBAUTE_LIN 'Hafensteg' -> app/public/data/v4/tlm/hafenstege.json
+swissTLM3D TLM_VERKEHRSBAUTE_LIN 'Hafensteg' -> app/public/data/<map>/tlm/hafenstege.json
 
-Harbour jetty centre lines at lake level. Zugopia already draws 38 surveyed AV 'Landungssteg'
-polygons (av_structures.bin, build_av_structures.py) and one generic 26 m dock per ship stop
+Harbour jetty centre lines at lake level. Zugopia already draws the surveyed AV 'Landungssteg'
+polygons (38 in Zug; av_structures.bin, build_av_structures.py) and one generic 26 m dock per ship stop
 (transit.ts block 2d). This script re-reads the AV piers with the same filters as
 build_av_structures.py (it does not run or change it), measures how much of each TLM line lies on
 an AV pier (buffered 1.5 m), and keeps only the stretches that are not already drawn.
@@ -10,7 +10,7 @@ an AV pier (buffered 1.5 m), and keeps only the stretches that are not already d
 Output: {"source", "width", "jetties": [{"pts": [[x, z], ...]}], "report": [...]}
 Deck height is fixed at lake level (0.22..0.94 like the AV piers); the layer lifts it over land.
 
-Run: python data_pipeline\\tlm_layers\\build_tlm_hafenstege.py
+Run: python data_pipeline\\tlm_layers\\build_tlm_hafenstege.py [--region <id>]
 """
 import glob
 import math
@@ -20,9 +20,9 @@ import xml.etree.ElementTree as ET
 from shapely.geometry import LineString, MultiLineString, Point, Polygon
 from shapely.ops import unary_union
 
-from _tlm_common import RAW_DIR, in_world, load_manifest, load_tlm, to_local, write_json
+from _tlm_common import ORIGIN_E, ORIGIN_N, R, in_world, load_manifest, load_tlm, to_local, write_json
 
-AV_DIR = os.path.join(RAW_DIR, "av_zug_v4")
+AV_DIR = R.AV_DIR
 GML = "{http://www.opengis.net/gml}"
 COVER_BUF = 1.5      # m: a TLM line point within this of an AV pier counts as drawn
 MIN_KEEP = 4.0       # m: shortest uncovered stretch worth drawing
@@ -53,7 +53,7 @@ def load_av_piers():
                     nums = [float(v) for v in (pl.text or "").split()]
                     if len(nums) < 6:
                         continue
-                    pts = [(nums[k] - 2682000.0, -(nums[k + 1] - 1224000.0)) for k in range(0, len(nums) - 1, 2)]
+                    pts = [(nums[k] - ORIGIN_E, -(nums[k + 1] - ORIGIN_N)) for k in range(0, len(nums) - 1, 2)]
                     cx = sum(p[0] for p in pts) / len(pts)
                     cz = sum(p[1] for p in pts) / len(pts)
                     if not in_world(cx, cz, 8):
@@ -72,7 +72,7 @@ def main():
     covered = unary_union(piers).buffer(COVER_BUF) if piers else Polygon()
     m = load_manifest()
     ship_docks = []
-    for s in m["transitStops"]:
+    for s in m.get("transitStops", []):
         if s["mode"] == "ship":
             ship_docks.append((s["name"], Point(s["x"], s["z"])))
 
@@ -92,7 +92,7 @@ def main():
             seen_lines.append(line)
             inside = line.intersection(covered).length
             frac = inside / line.length
-            near_dock = min(((n, p.distance(line)) for n, p in ship_docks), key=lambda t: t[1])
+            near_dock = min(((n, p.distance(line)) for n, p in ship_docks), key=lambda t: t[1], default=("", 1e9))
             rest = line.difference(covered)
             pieces = [rest] if rest.geom_type == "LineString" else list(getattr(rest, "geoms", []))
             kept = [g for g in pieces if g.geom_type == "LineString" and g.length >= MIN_KEEP]
@@ -106,7 +106,7 @@ def main():
                 "on_av": round(frac, 2), "added_m": round(sum(g.length for g in kept), 1),
                 "duplicate": dup,
                 "near_ship_dock": near_dock[0] if near_dock[1] < 40 else "",
-                "ship_dock_dist": round(near_dock[1], 1),
+                "ship_dock_dist": round(near_dock[1], 1) if ship_docks else None,
             })
 
     out = {

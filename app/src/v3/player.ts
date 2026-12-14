@@ -124,7 +124,7 @@ export class ChibiExplorerV3 {
     if (this.mode === "boat") {
       const shore = this.sampler.findNearbyShore(this.position.x, this.position.z, 90);
       if (!shore) return this.mode;
-      this.position.set(shore[0], Math.max(0.4, this.sampler.sample(shore[0], shore[1])), shore[1]);
+      this.position.set(shore[0], this.sampler.standY(shore[0], shore[1], 0.4), shore[1]);
       this.setMode("bike");
       return this.mode;
     }
@@ -144,7 +144,7 @@ export class ChibiExplorerV3 {
     if (this.mode === "boat") {
       const shore = this.sampler.findNearbyShore(this.position.x, this.position.z, 650);
       if (shore) {
-        this.position.set(shore[0], Math.max(0.4, this.sampler.sample(shore[0], shore[1])), shore[1]);
+        this.position.set(shore[0], this.sampler.standY(shore[0], shore[1], 0.4), shore[1]);
         this.setMode("walk");
         this.hopVel = 5.0;
         return true;
@@ -156,7 +156,7 @@ export class ChibiExplorerV3 {
     if (!waterPt) return false;
     let wx = waterPt[0];
     let wz = waterPt[1];
-    if (this.sampler.sample(wx - 6, wz) <= 0.16) wx -= 6;
+    if (this.sampler.isLakeAt(wx - 6, wz, 0.16)) wx -= 6;
     this.position.set(wx, 0.24, wz);
     this.setMode("boat");
     return true;
@@ -166,12 +166,12 @@ export class ChibiExplorerV3 {
     if (this.mode === "heli") {
       // Land cleanly on ground below (or launch boat if hovering right over Lake Zug!)
       const gnd = this.sampler.sample(this.position.x, this.position.z);
-      if (gnd <= 0.22) {
+      if (gnd <= 0.22 && this.sampler.isLakeAt(this.position.x, this.position.z, 0.22)) {
         this.position.y = 0.24;
         this.setMode("boat");
         return false;
       }
-      this.position.y = Math.max(0.35, gnd);
+      this.position.y = this.sampler.standY(this.position.x, this.position.z, 0.35);
       // Push out if landing directly on top of a building footprint
       if (this.chunks.hitsSolid(this.position.x, this.position.z, ChibiExplorerV3.BODY_RADIUS, this.clearsLowWalls())) {
         this.teleport(this.position.x, this.position.z);
@@ -181,7 +181,7 @@ export class ChibiExplorerV3 {
     }
 
     // Take off into a smooth hover +24m above current elevation!
-    const baseH = Math.max(0.3, this.sampler.sample(this.position.x, this.position.z));
+    const baseH = this.sampler.standY(this.position.x, this.position.z, 0.3);
     this.heliAlt = Math.max(this.position.y + 18, baseH + 24);
     this.hopOffset = 0;
     this.hopVel = 0;
@@ -566,7 +566,7 @@ export class ChibiExplorerV3 {
         if (found) break;
       }
     }
-    const y = Math.max(0.35, this.sampler.sample(tx, tz));
+    const y = this.sampler.standY(tx, tz, 0.35);
     this.position.set(tx, y, tz);
     this.group.position.copy(this.position);
   }
@@ -591,7 +591,7 @@ export class ChibiExplorerV3 {
 
   private isTerrainBlocked(x: number, z: number): boolean {
     if (!this.inBounds(x, z)) return true;
-    return this.sampler.sample(x, z) < 0.24; // stay dry on land
+    return this.sampler.isLakeAt(x, z, 0.2399); // stay dry on land
   }
 
   private isLandBlocked(x: number, z: number): boolean {
@@ -602,7 +602,7 @@ export class ChibiExplorerV3 {
   private isBoatBlocked(x: number, z: number): boolean {
     if (!this.inBounds(x, z)) return true;
     // Boat navigates Lake Zug smoothly; stops at shoreline and offshore bath structures!
-    if (this.sampler.sample(x, z) > 0.32) return true;
+    if (!this.sampler.isLakeAt(x, z, 0.32)) return true;
     if (this.chunks.tlm.hitsWaterSolid(this.position.x, this.position.z, 1.1)) return false;
     return this.chunks.tlm.hitsWaterSolid(x, z, 1.1);
   }
@@ -741,7 +741,7 @@ export class ChibiExplorerV3 {
     }
 
     // Vertical height update: Heli climb/descend, Boat wave surface, or Land terrain
-    const groundBelow = Math.max(0.24, this.sampler.sample(this.position.x, this.position.z));
+    const groundBelow = this.sampler.standY(this.position.x, this.position.z, 0.24);
     if (this.mode === "heli") {
       const climbSpeed = sprinting ? 85.0 : 52.0;
       if (this.keys.has("Space")) this.heliAlt += climbSpeed * dt;
@@ -757,7 +757,7 @@ export class ChibiExplorerV3 {
       const bob = Math.sin(elapsed * 2.4) * 0.12;
       this.position.y = 0.24 + bob;
     } else {
-      const groundY = Math.max(0.32, groundBelow);
+      const groundY = this.sampler.standY(this.position.x, this.position.z, 0.32);
       this.position.y += (groundY - this.position.y) * Math.min(1, dt * 18);
     }
 

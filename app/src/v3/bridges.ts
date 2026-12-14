@@ -5,6 +5,7 @@
  * post-and-rail fence and trestle legs. Visual only: the player walks the terrain.
  */
 import * as THREE from "three";
+import { splitMeshByCell } from "./cellSplit";
 import { GlobalTerrainSampler, RailTrack, RoadBridge, WorldManifest } from "./types";
 
 type Point = [number, number, number];
@@ -22,6 +23,53 @@ interface Station {
 /** Deck half width in m: the surveyed carriageway plus a narrow kerb each side. */
 export function bridgeHalfWidth(br: RoadBridge): number {
   return br.w ? br.w * 0.5 + 0.4 : br.kind === "foot" ? 1.65 : 3.4;
+}
+
+/**
+ * Which polylines pass near a spot. The world's streams, tracks and bridges are tested against each other
+ * at load; asking every line every time grows with the square of the map, so they are bucketed in a grid.
+ */
+export class PathIndex {
+  private cells = new Map<number, number[]>();
+
+  constructor(lines: readonly (readonly ArrayLike<number>[])[], private cell = 48) {
+    const add = (x: number, z: number, i: number) => {
+      const key = this.key(Math.floor(x / cell), Math.floor(z / cell));
+      const list = this.cells.get(key);
+      if (!list) this.cells.set(key, [i]);
+      else if (list[list.length - 1] !== i) list.push(i);
+    };
+    lines.forEach((line, i) => {
+      for (let k = 0; k < line.length; k++) {
+        const ax = line[k][0];
+        const az = line[k][2];
+        add(ax, az, i);
+        if (k + 1 >= line.length) break;
+        const dx = line[k + 1][0] - ax;
+        const dz = line[k + 1][2] - az;
+        // samples every half cell, so no point of the line is farther than a quarter cell from one
+        const n = Math.ceil(Math.hypot(dx, dz) / (cell * 0.5));
+        for (let s = 1; s < n; s++) add(ax + (dx * s) / n, az + (dz * s) / n, i);
+      }
+    });
+  }
+
+  private key(ix: number, iz: number) {
+    return (ix + 32768) * 65536 + (iz + 32768);
+  }
+
+  /** Indices of every line that comes within `reach` m of (x, z), and possibly a few that do not. */
+  near(x: number, z: number, reach: number): number[] {
+    const pad = reach + this.cell * 0.25;
+    const out: number[] = [];
+    for (let ix = Math.floor((x - pad) / this.cell); ix <= Math.floor((x + pad) / this.cell); ix++) {
+      for (let iz = Math.floor((z - pad) / this.cell); iz <= Math.floor((z + pad) / this.cell); iz++) {
+        const list = this.cells.get(this.key(ix, iz));
+        if (list) for (const i of list) if (!out.includes(i)) out.push(i);
+      }
+    }
+    return out;
+  }
 }
 
 export function distToPath(x: number, z: number, line: readonly Point[]): { d: number; y: number } {
@@ -154,12 +202,23 @@ export function buildRoadBridges({ sampler, manifest }: BridgeContext): THREE.Gr
   const foot = new Soup();
   const all = manifest.roadBridges || [];
   const cs = manifest.meta.chunkSize;
-  const ground = (x: number, z: number) => Math.max(0, sampler.sampleRenderedMesh(x, z, cs));
+  // (never below the lake surface, except on dry land that lies below the lake)
+  const ground = (x: number, z: number) => {
+    const h = sampler.sampleRenderedMesh(x, z, cs);
+    return h >= 0 || (sampler.hasLowland && !sampler.isLakeAt(x, z, 0)) ? h : 0;
+  };
 
   // Piers must not stand in a stream or on a track.
+  const riverIndex = new PathIndex(manifest.rivers);
+  const railIndex = new PathIndex(manifest.railTracks.map((t) => t.pts));
+  const deckIndex = new PathIndex(all.map((b) => b.pts));
+  const widestRiver = Math.max(2.4, ...(manifest.riverWidths ?? [3]));
+  const widestDeck = Math.max(3.4, ...all.map(bridgeHalfWidth));
   const blocked = (x: number, z: number) =>
-    manifest.rivers.some((r, i) => distToPath(x, z, r).d < Math.max(manifest.riverWidths?.[i] ?? 3, 2.4) * 0.5 + 1) ||
-    manifest.railTracks.some((t) => !t.bridge && distToPath(x, z, t.pts).d < 3.4);
+    riverIndex
+      .near(x, z, widestRiver * 0.5 + 1)
+      .some((i) => distToPath(x, z, manifest.rivers[i]).d < Math.max(manifest.riverWidths?.[i] ?? 3, 2.4) * 0.5 + 1) ||
+    railIndex.near(x, z, 3.4).some((i) => !manifest.railTracks[i].bridge && distToPath(x, z, manifest.railTracks[i].pts).d < 3.4);
 
   all.forEach((br, index) => {
     const isFoot = br.kind === "foot";
@@ -172,8 +231,9 @@ export function buildRoadBridges({ sampler, manifest }: BridgeContext): THREE.Gr
 
     // Where a neighbouring deck overlaps (twin chains, forks), leave the parapet out.
     const onOtherDeck = (p: Point, y: number) =>
-      all.some((o, oi) => {
+      deckIndex.near(p[0], p[2], widestDeck).some((oi) => {
         if (oi === index) return false;
+        const o = all[oi];
         const hit = distToPath(p[0], p[2], o.pts);
         return hit.d < bridgeHalfWidth(o) - 0.2 && Math.abs(hit.y - y) < 1.2;
       });
@@ -296,7 +356,7 @@ export function buildRoadBridges({ sampler, manifest }: BridgeContext): THREE.Gr
     }
   });
 
-  for (const m of [road.mesh("road-bridge"), foot.mesh("foot-bridge")]) if (m) group.add(m);
+  for (const m of [road.mesh("road-bridge"), foot.mesh("foot-bridge")]) if (m) group.add(splitMeshByCell(m));
   return group;
 }
 

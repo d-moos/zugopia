@@ -13,6 +13,7 @@
 import * as THREE from "three";
 import type { GlobalTerrainSampler } from "../types";
 import { hudLive } from "../../ui/hud/hudBridge";
+import { dataUrl } from "../../maps";
 
 export const CELL = 500;
 
@@ -26,7 +27,7 @@ export function tlmLayerDisabled(name: string): boolean {
 
 export async function loadTlmJson<T>(file: string): Promise<T | null> {
   try {
-    const resp = await fetch(`/data/v4/tlm/${file}`);
+    const resp = await fetch(dataUrl(`tlm/${file}`));
     if (!resp.ok) return null;
     return (await resp.json()) as T;
   } catch {

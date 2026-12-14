@@ -4,7 +4,8 @@
  */
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { bridgeHalfWidth, distToPath } from "./bridges";
+import { bridgeHalfWidth, distToPath, PathIndex } from "./bridges";
+import { splitMeshByCell } from "./cellSplit";
 import { GlobalTerrainSampler, WorldManifest } from "./types";
 
 /** The lake's uniform objects, shared so night colours and time drive the streams too. */
@@ -313,7 +314,7 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
   group.name = "streams";
   const cs = manifest.meta.chunkSize;
   const ground = (x: number, z: number) => sampler.sampleRenderedMesh(x, z, cs);
-  const inLake = (p: Point) => sampler.sample(p[0], p[2]) <= 0.14;
+  const inLake = (p: Point) => sampler.isLakeAt(p[0], p[2]);
 
   const waterPos: number[] = [];
   const waterUv: number[] = [];
@@ -330,6 +331,11 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
   const sand = new THREE.Color("#cdbd8c");
   const grass = new THREE.Color("#7fc04c");
 
+  const riverIndex = new PathIndex(manifest.rivers);
+  const decks = manifest.roadBridges || [];
+  const deckIndex = new PathIndex(decks.map((b) => b.pts));
+  const widestDeck = Math.max(3.4, ...decks.map(bridgeHalfWidth));
+
   manifest.rivers.forEach((source, li) => {
     if (source.length < 2) return;
     let line = source as Point[];
@@ -341,7 +347,8 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
     if (line.length < 2) return;
 
     const joins = (p: Point) =>
-      inLake(p) || manifest.rivers.some((other, oi) => oi !== li && distToLine(p[0], p[2], other as Point[]) < 2.5);
+      inLake(p) ||
+      riverIndex.near(p[0], p[2], 2.5).some((oi) => oi !== li && distToLine(p[0], p[2], manifest.rivers[oi] as Point[]) < 2.5);
     const run = buildRun(
       line,
       manifest.riverWidths?.[li] ?? 11,
@@ -387,7 +394,9 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
 
         const seed = li * 1000 + i + (side > 0 ? 0.5 : 0);
         const [bx, bz] = at(s.hw + 0.4);
-        const underDeck = (manifest.roadBridges || []).some((br) => distToPath(bx, bz, br.pts).d < bridgeHalfWidth(br) + 0.6);
+        const underDeck = deckIndex
+          .near(bx, bz, widestDeck + 0.6)
+          .some((bi) => distToPath(bx, bz, decks[bi].pts).d < bridgeHalfWidth(decks[bi]) + 0.6);
         if (s.fade < 0.9 || underDeck) continue;
         if (hash(seed, 1) < 0.55) {
           const [px, pz] = at(s.hw + 0.05 + hash(seed, 2) * 0.4);
@@ -434,7 +443,7 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
   );
   water.name = "river";
   water.renderOrder = 1;
-  group.add(bank, water);
+  group.add(splitMeshByCell(bank), splitMeshByCell(water));
 
   const pebbleGeo = new THREE.DodecahedronGeometry(1, 0);
   pebbleGeo.scale(1, 0.55, 0.85);

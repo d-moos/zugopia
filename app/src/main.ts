@@ -26,6 +26,7 @@ import { hudLive, registerHudActions, useHudStore } from "./ui/hud/hudBridge";
 import { DISCOVER_RADIUS, LANDMARKS, nearestLandmark } from "./ui/hud/landmarks";
 import { usePinStore } from "./ui/hud/pinStore";
 import { kindOfHit, PinMarker, pickWorld } from "./v3/pinPicker";
+import { dataUrl, MAP } from "./maps";
 
 declare global {
   interface Window {
@@ -49,12 +50,14 @@ async function init() {
   const container = document.getElementById("canvas-container")!;
   const loadingScreen = document.getElementById("loading-screen")!;
   const loadingStatus = document.getElementById("loading-status")!;
+  const loadingTitle = document.getElementById("loading-title");
+  if (loadingTitle) loadingTitle.textContent = `Building ${MAP.title}…`;
 
   loadingStatus.textContent = "Loading 4 m carved elevation, AV structures, cadastral map & RPG content…";
   const [manifestResp, heightResp, avResp, bundleResp] = await Promise.all([
-    fetch("/data/v4/world_manifest.json"),
-    fetch("/data/v4/terrain_height_4m.bin"),
-    fetch("/data/v4/av_structures.bin"),
+    fetch(dataUrl("world_manifest.json")),
+    fetch(dataUrl("terrain_height_4m.bin")),
+    fetch(dataUrl("av_structures.bin")),
     fetch("/content/bundle.json", { cache: "no-store" }),
   ]);
   const [manifest, heightBuf, avBuf, rawBundle]: [WorldManifest, ArrayBuffer, ArrayBuffer, unknown] =
@@ -65,7 +68,11 @@ async function init() {
       bundleResp.json(),
     ]);
 
-  const bundle = useRpgStore.getState().loadBundle(rawBundle);
+  // The story (NPCs, quests, interiors) is set on one map; the others are free roaming
+  const storyBundle = MAP.story
+    ? rawBundle
+    : { ...(rawBundle as Record<string, unknown>), quests: [], dialogues: [], npcs: [], interiors: [], scenarios: [] };
+  const bundle = useRpgStore.getState().loadBundle(storyBundle);
   const sampler = new GlobalTerrainSampler(manifest, heightBuf);
 
   // Renderer with ACES Filmic tone-mapping & crisp soft shadows
@@ -114,7 +121,7 @@ async function init() {
   lakeFill.position.set(-220, 140, -80);
   scene.add(lakeFill);
 
-  loadingStatus.textContent = "Sculpting PBR roofs, wind foliage, RPG NPCs & depth-foam Lake Zug…";
+  loadingStatus.textContent = `Sculpting roofs, wind foliage${MAP.lake ? ` & ${MAP.lake}` : ""}…`;
 
   const uWindTime = { value: 0 };
 
@@ -138,7 +145,7 @@ async function init() {
   void installWorldLayers({ scene, manifest, sampler, chunkManager });
 
   // 5. Hero Zug Waterfront
-  const heroZone = buildHeroZone(sampler);
+  const heroZone = buildHeroZone(sampler, manifest);
   scene.add(heroZone.group);
 
   // 6. Living Wind-Swaying 3D Grass Tufts & Wildflower Ring
@@ -163,12 +170,16 @@ async function init() {
   scene.add(atmosphere.rainGroup);
 
   // 8. RPG Entity Manager (Chibi/GLB NPCs, Interior Door Portals, Active Quest Beacon)
+  // Hero buildings place the door of their interior themselves (manifest.heroes[].door)
+  for (const h of manifest.heroes || []) {
+    const it = h.door && bundle.interiors.find((i) => i.id === h.door!.interior);
+    if (it && h.door) Object.assign(it.overworldDoor, { x: h.door.x, z: h.door.z, exitX: h.door.exitX, exitZ: h.door.exitZ });
+  }
   const entityManager = new RpgEntityManager(bundle, sampler);
   scene.add(entityManager.overworldGroup);
 
   // 9. Playable Chibi Explorer (Walk + C Bike + X Lake Boat + V Swiss Helicopter)
-  const startX = -496;
-  const startZ = -592;
+  const [startX, startZ] = MAP.spawn;
   const player = new ChibiExplorerV3([startX, startZ], sampler, chunkManager);
   scene.add(player.group);
   scene.add(player.getWakeGroup());
@@ -210,7 +221,7 @@ async function init() {
   // Smooth wide-range zoom
   const MIN_ZOOM = 14;
   const MAX_ZOOM = 1800;
-  let camYaw = -0.62;
+  let camYaw = MAP.spawnYaw ?? -0.62;
   let camDistance = 82;
   let dialogZoom = 0;
   let camLift = 0; // extra camera height that keeps it above hills
@@ -480,6 +491,8 @@ async function init() {
   });
 
   loadingScreen.classList.add("hidden");
+  // Dev server only: a handle for measuring what the scene holds (memory, draw calls) from the console
+  if (import.meta.env.DEV) (window as unknown as { __zugopia: unknown }).__zugopia = { scene, renderer, camera, sampler, manifest };
 
   const clock = new THREE.Clock();
   let uiTimer = 0;
@@ -633,7 +646,7 @@ async function init() {
       const area = nearestLandmark(px, pz);
       let locationName = area.short;
       if (player.mode === "boat") {
-        locationName = "Lake Zug";
+        locationName = MAP.lake ?? area.short;
       } else {
         let bestPoi = 22;
         for (const p of manifest.props.pois) {
@@ -650,7 +663,7 @@ async function init() {
         }
       }
       const ns = transit.findNearestStop(px, pz);
-      const altitude = Math.round(manifest.meta.lakeLevel + Math.max(0, player.position.y));
+      const altitude = Math.round(manifest.meta.lakeLevel + (sampler.hasLowland ? player.position.y : Math.max(0, player.position.y)));
       const prev = useHudStore.getState();
       const stopChanged =
         (ns?.stop.name ?? null) !== (prev.nearestStop?.name ?? null) ||
@@ -689,5 +702,5 @@ async function init() {
 init().catch((err) => {
   console.error(err);
   const el = document.getElementById("loading-status");
-  if (el) el.textContent = `Error loading City of Zug & Zugerberg: ${err.message}`;
+  if (el) el.textContent = `Error loading ${MAP.title}: ${err.message}`;
 });

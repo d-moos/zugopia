@@ -1,3 +1,4 @@
+import { dataUrl } from "../../maps";
 /**
  * Official swisstopo place names (data_pipeline/tlm_layers/build_names.py -> /data/v4/tlm/names.json):
  * quarters and localities (swissTLM3D TLM_SIEDLUNGSNAME_ZENTRUM), field names, summits and passes,
@@ -52,7 +53,7 @@ export interface NamesData {
   municipalities: { name: string; bfs: number; poly: [number, number][][] }[];
 }
 
-const NAMES_URL = "/data/v4/tlm/names.json";
+const NAMES_URL = dataUrl("tlm/names.json");
 
 let promise: Promise<NamesData | null> | null = null;
 let ready: NamesData | null = null;

@@ -21,9 +21,18 @@ npm.cmd run build
 ```
 
 ### Rebuild World Data from Swiss Open Data
-All raw Swiss OGD datasets are already cached in `data_pipeline/raw/`. To re-bake the 4 m carved heightmap, 500 m binary chunks, `av_structures.bin`, and `world_manifest.json`:
+The raw Swiss OGD datasets live in `data_pipeline/raw/` (git-ignored; `python data_pipeline\fetch_region.py zug` downloads them). To re-bake the 4 m carved heightmap, 500 m binary chunks, `av_structures.bin`, and `world_manifest.json`:
 ```powershell
 python data_pipeline\build_v4_zug.py
+```
+
+### Maps
+The game ships three maps, switched at the top left of the HUD: **Zug** (9 × 12.5 km: all of Zug, Baar and Steinhausen), **Seengen** (Hallwilersee, Schloss Hallwyl) and **Lenzburg** (old town, Schloss Lenzburg, Staufberg). A map is one entry in `data_pipeline/regions.json`. The raw open data is not in the repository: fetch it once per map (Zug: about 3.3 GB, 20 minutes to rebuild; the others about 1.2 GB). To add or rebuild one:
+```powershell
+python data_pipeline\fetch_region.py seengen
+```
+```powershell
+python data_pipeline\rebuild_all.py --region seengen
 ```
 
 ---
@@ -64,7 +73,7 @@ zugopia/
 │           ├── types.ts              # Manifest interfaces & O(1) bilinear GlobalTerrainSampler
 │           ├── chunkManager.ts       # 500m chunk streamer, PBR building/terrain shaders & grass masks
 │           ├── transit.ts            # Carved railways, open Zug Bahnhof glass hall, bridges, tunnels, SBB/ZBB/ZVB/MS Zug
-│           ├── worldProps.ts         # Surveyed AV walls/stairs/piers, Stadtmobiliar, crosswalks, Wanderwege signs & fences
+│           ├── worldProps.ts         # Surveyed AV walls/stairs/piers, Stadtmobiliar, Wanderwege signs & fences
 │           ├── heroZone.ts           # Continuous ribbon Seepromenade seawall, lamps, smoke, birds, swans & petals
 │           ├── globalBackdrop.ts     # Lake Zug depth-foam shader, Alps, clouds & batched hero landmarks (Zytturm, Burg Zug, St. Oswald)
 │           ├── foliage.ts            # Low-poly Vertex-AO trees & cadastral-masked 3D grass/wildflowers

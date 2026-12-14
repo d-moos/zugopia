@@ -1,9 +1,9 @@
 """
-swissTLM3D small water surfaces -> app/public/data/v4/tlm/water.json
+swissTLM3D small water surfaces -> app/public/data/<map>/tlm/water.json
 
-Reads raw/tlm3d_staubaute_zug_v4.json (`Wasserbecken`: mostly 5 x 9 m garden pools on the slopes)
-and raw/tlm3d_stehendes_gewaesser_zug_v4.json (`See` outlines as LINES; Lake Zug is excluded, it
-belongs to the lake session, and the small ponds are stitched from their pieces into rings).
+Reads the map's tlm3d_staubaute cache (`Wasserbecken`: mostly 5 x 9 m garden pools on the slopes)
+and tlm3d_stehendes_gewaesser (`See` outlines as LINES; the map's lake, region.LAKE_NAME, is excluded:
+the core build draws it; the small ponds are stitched from their pieces into rings).
 
 basins: {"ring": [[x, z], ...], "area"}   -> raised basin with a stone rim (level from the terrain at runtime)
 ponds:  {"ring": [[x, z], ...], "y"}      -> natural water surface at the surveyed level
@@ -11,9 +11,10 @@ ponds:  {"ring": [[x, z], ...], "y"}      -> natural water surface at the survey
 Skipped basins: a fountain from manifest.props already drawn there (point within the outline + 3 m),
 more than 30 % under building footprints (indoor or covered pools), on the lake, or on a road.
 
-Run:  python data_pipeline\\tlm_layers\\tlm_water.py
+Run:  python data_pipeline\\tlm_layers\\tlm_water.py [--region <id>]
 """
 from _common import *
+from _common import R
 
 
 def stitch(lines, tol=0.6):
@@ -87,17 +88,35 @@ def main():
 
     lines, lake_parts = [], 0
     for f in load_raw("stehendes_gewaesser")["features"]:
-        if "zugersee" in (f["attrs"].get("NAME") or "").lower():
+        if R.LAKE_NAME and R.LAKE_NAME.lower() in (f["attrs"].get("NAME") or "").lower():
             lake_parts += 1
             continue
         for path in f["paths"]:
             lines.append(ring_local(path))
     rings, loose = stitch(lines)
     ponds = []
-    for r in rings:
-        poly = Polygon([(p[0], p[1]) for p in r]).buffer(0)
-        if poly.is_empty or not WORLD.contains(poly.centroid):
+    # An outline inside another one is an island of that pond, not a pond of its own
+    outlines = [(r, Polygon([(p[0], p[1]) for p in r]).buffer(0)) for r in rings]
+    outlines = [(r, pg) for r, pg in outlines if not pg.is_empty]
+    islands = {i: [j for j, (_, q) in enumerate(outlines) if j != i and q.area < pg.area and pg.contains(q.representative_point())]
+               for i, (_, pg) in enumerate(outlines)}
+    is_island = {j for js in islands.values() for j in js}
+    at_lake = 0
+    for i, (r, poly) in enumerate(outlines):
+        if i in is_island or not WORLD.contains(poly.centroid):
             continue
+        # Water standing at the lake's level (a moat, a harbour basin) is lake in the terrain: the core
+        # build sinks its bed and the lake shader draws it, so a pond on top would only cover its islands
+        wet = poly
+        for j in islands[i]:
+            wet = wet.difference(outlines[j][1])
+        pts = grid_in(wet, 4.0, 4.0, 0.0)
+        if len(pts) and float(np.mean(w.lake(pts[:, 0], pts[:, 1]))) > 0.5:
+            at_lake += 1
+            print(f"  pond {poly.area:6.0f} m2 at ({poly.centroid.x:7.1f}, {poly.centroid.y:7.1f}) stands at lake level: left to the lake")
+            continue
+        if islands[i]:
+            print(f"  pond at ({poly.centroid.x:7.1f}, {poly.centroid.y:7.1f}) has {len(islands[i])} island(s): tlmWater.layer.ts draws water over them")
         y = float(np.median([p[2] for p in r]))
         ring = list(poly.exterior.coords)[:-1]
         if not Polygon(ring).exterior.is_ccw:
@@ -106,12 +125,13 @@ def main():
         print(f"  pond {poly.area:6.0f} m2 at ({poly.centroid.x:7.1f}, {poly.centroid.y:7.1f}) level {y:6.2f}"
               f" (terrain {float(w.height(poly.centroid.x, poly.centroid.y)):6.2f})")
     print(f"  basins drawn {len(basins)}, skipped {skipped}")
-    print(f"  ponds {len(ponds)} (Lake Zug pieces left out: {lake_parts}, unclosed pieces: {len(loose)})")
+    print(f"  ponds {len(ponds)} ({R.LAKE_NAME or 'lake'} pieces left out: {lake_parts}, unclosed pieces: {len(loose)})")
     write_json("water.json", {
         "basins": basins,
         "ponds": ponds,
         "stats": {"basins": len(basins), "basinSkipped": skipped, "ponds": len(ponds),
-                  "lakeZugPiecesExcluded": lake_parts, "unclosedPieces": len(loose)},
+                  # key name kept from the first map: outline pieces of the map's own lake (region.LAKE_NAME)
+                  "lakeZugPiecesExcluded": lake_parts, "unclosedPieces": len(loose), **({"pondsAtLakeLevel": at_lake} if at_lake else {})},
     })
 
 

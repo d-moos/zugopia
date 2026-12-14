@@ -1,8 +1,8 @@
 """
-swissTLM3D car parks and small objects -> app/public/data/v4/tlm/objects.json
+swissTLM3D car parks and small objects -> app/public/data/<map>/tlm/objects.json
 
-Reads raw/tlm3d_verkehrsareal_zug_v4.json, raw/tlm3d_einzelobjekt_zug_v4.json,
-raw/tlm3d_versorgungsbaute_pkt_zug_v4.json and raw/tlm3d_leitung_zug_v4.json.
+Reads the map's tlm3d_verkehrsareal, tlm3d_einzelobjekt, tlm3d_versorgungsbaute_pkt and tlm3d_leitung
+caches (region.tlm_file; Zug: raw/tlm3d_<layer>_zug_v4.json). A missing cache counts as no features.
 
   bays     [x, z, yaw]            one painted parking bay (5.0 x 2.5 m), yaw = THREE rotation.y of its depth axis (+Z)
   cars     [x, z, yaw, colour]    toy cars parked in about a third of the bays
@@ -11,13 +11,13 @@ raw/tlm3d_versorgungsbaute_pkt_zug_v4.json and raw/tlm3d_leitung_zug_v4.json.
   reservoirs [x, z, yaw]          `Wasserversorgung` (portal of an underground reservoir, facing downhill)
   antennas [x, z, baseY|null, h]  `Antenne klein`; baseY = roof height when it stands on a roof (TLM Z is
                                   well above the terrain there), null = on the ground (terrain at runtime)
-  pylons / wires                  `LEITUNG` high-voltage line: none of it lies inside the world (stats say so)
+  pylons / wires                  `LEITUNG` high-voltage line: in Zug none of it lies inside the world (stats say so)
 
-Car parks: only `Oeffentliches Parkplatzareal` / `Privates Parkplatzareal`; the `Verkehrsflaeche` is the
-Landsgemeindeplatz (spawn plaza) and gets no bays. Bays are dropped where they would touch a building
+Car parks: only `Oeffentliches Parkplatzareal` / `Privates Parkplatzareal`; a `Verkehrsflaeche` (in Zug the
+Landsgemeindeplatz, the spawn plaza) gets no bays. Bays are dropped where they would touch a building
 footprint or wall, a rail track, the lake, the station hall, or leave the outline.
 
-Run:  python data_pipeline\\tlm_layers\\tlm_objects.py
+Run:  python data_pipeline\\tlm_layers\\tlm_objects.py [--region <id>]
 """
 import random
 

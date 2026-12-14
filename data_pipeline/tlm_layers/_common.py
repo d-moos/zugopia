@@ -1,18 +1,20 @@
 """
 Shared helpers for the swissTLM3D plug-in layer scripts in this folder.
 
-Everything here is read-only against the core world: raw TLM caches (data_pipeline/raw/tlm3d_*),
+Everything here is read-only against the core world: raw TLM caches (region.tlm_file(<layer>)),
 the heightmap, the chunk files (b_*.bin colliders, roofs and trees; t_*.png ground splat) and
 world_manifest.json. Placement is decided OFFLINE here (the runtime `isGrassAt` / `hitsBuilding`
 only know the chunks that happen to be loaded); the frontend only samples the terrain height.
 
-Local metres: x = E - 2682000, z = -(N - 1224000), y = Z - 413.72.
+The map (world box, raw folder, output folder) comes from region.py (--region <id>).
+Local metres: x = E - ORIGIN_E, z = -(N - ORIGIN_N), y = Z - lake level.
 """
 import glob
 import json
 import math
 import os
 import struct
+import sys
 
 import numpy as np
 from PIL import Image
@@ -21,21 +23,29 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RAW_DIR = os.path.join(HERE, "..", "raw")
-V4_DIR = os.path.join(HERE, "..", "..", "app", "public", "data", "v4")
-CHUNK_DIR = os.path.join(V4_DIR, "chunks")
-OUT_DIR = os.path.join(V4_DIR, "tlm")
+sys.path.insert(0, os.path.dirname(HERE))
+import region as R  # noqa: E402  (the map being built: --region, see region.py)
 
-ORIGIN_E, ORIGIN_N, LAKE_LEVEL = 2682000.0, 1224000.0, 413.72
-X0, X1, Z0, Z1 = -1500.0, 1500.0, -2000.0, 2500.0
-CHUNK = 500.0
+RAW_DIR = R.RAW_DIR
+V4_DIR = R.OUT_DIR      # the map's output folder (app/public/data/<out>, or ZUGOPIA_OUT)
+CHUNK_DIR = R.CHUNK_DIR
+OUT_DIR = R.TLM_OUT_DIR
+
+ORIGIN_E, ORIGIN_N, LAKE_LEVEL = R.ORIGIN_E, R.ORIGIN_N, R.lake_level()
+X0, X1, Z0, Z1 = R.MIN_X, R.MAX_X, R.MIN_Z, R.MAX_Z
+CHUNK = R.CHUNK_SIZE
 WORLD = box(X0, Z0, X1, Z1)
 HEADER_N = 21
 BRES = 0.5  # building mask resolution (m)
 
 
 def load_raw(name):
-    with open(os.path.join(RAW_DIR, f"tlm3d_{name}_zug_v4.json"), encoding="utf-8") as f:
+    """A cached swissTLM3D layer of this map; a layer that was never fetched has no features."""
+    path = R.tlm_file(name)
+    if not os.path.exists(path):
+        print(f"[tlm] no cache {os.path.basename(path)}: no features")
+        return {"features": []}
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -69,7 +79,11 @@ def write_json(name, data):
     path = os.path.join(OUT_DIR, name)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, separators=(",", ":"), ensure_ascii=False)
-    print(f"[tlm] wrote {os.path.relpath(path, os.path.join(HERE, '..', '..'))} ({os.path.getsize(path) / 1024:.0f} KB)")
+    try:
+        shown = os.path.relpath(path, os.path.join(HERE, '..', '..'))
+    except ValueError:  # ZUGOPIA_OUT on another drive
+        shown = path
+    print(f"[tlm] wrote {shown} ({os.path.getsize(path) / 1024:.0f} KB)")
 
 
 def r2(v, d=2):
@@ -102,7 +116,7 @@ def rect_axes(yaw):
 
 
 class World:
-    """Offline placement oracle for the v4 world."""
+    """Offline placement oracle for the world of the map being built."""
 
     def __init__(self):
         with open(os.path.join(V4_DIR, "world_manifest.json"), encoding="utf-8") as f:
@@ -251,7 +265,8 @@ class World:
         return self._splat_at(x, z)[..., 2] > 128
 
     def lake(self, x, z):
-        return self.height(x, z) <= 0.3
+        h = self.height(x, z)
+        return (h <= 0.3) & (h > R.lake_floor())
 
     def building(self, x, z, r=0.0):
         """True where (x, z) is within r metres of a building footprint or a surveyed wall."""
@@ -334,15 +349,12 @@ class World:
                 pts += [(p[0], p[2]) for p in wood] + [(p[0], p[2]) for p in posts]
             except Exception as e:
                 print(f"[tlm] WARNING: av_structures.bin not read: {e}")
-            try:
-                for f in load_raw("verkehrsbaute_lin")["features"]:
-                    for path in f["paths"]:
-                        loc = [to_local(q) for q in path]
-                        for a, b in zip(loc[:-1], loc[1:]):
-                            n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1])))
-                            pts += [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(n + 1)]
-            except FileNotFoundError:
-                pass
+            for f in load_raw("verkehrsbaute_lin")["features"]:
+                for path in f["paths"]:
+                    loc = [to_local(q) for q in path]
+                    for a, b in zip(loc[:-1], loc[1:]):
+                        n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1])))
+                        pts += [(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) for i in range(n + 1)]
             self._pier_tree = cKDTree(np.array(pts)) if pts else False
         if self._pier_tree is False:
             return np.full(np.shape(np.atleast_1d(x)), 1e9)
@@ -370,6 +382,8 @@ class World:
 
 def grid_in(poly, spacing_u, spacing_v, yaw, offset_u=0.0, offset_v=0.0):
     """Points of a grid aligned to `yaw` (rect axes) that fall inside poly. Returns (N, 4): x, z, iu, iv."""
+    if poly.is_empty:  # e.g. a thin area that a negative buffer ate up
+        return np.zeros((0, 4))
     (ux, uz), (vx, vz) = rect_axes(yaw)
     c = poly.centroid
     minx, minz, maxx, maxz = poly.bounds

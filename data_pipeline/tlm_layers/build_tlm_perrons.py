@@ -1,5 +1,5 @@
 """
-swissTLM3D TLM_VERKEHRSBAUTE_PLY 'Perron' -> app/public/data/v4/tlm/perrons.json
+swissTLM3D TLM_VERKEHRSBAUTE_PLY 'Perron' -> app/public/data/<map>/tlm/perrons.json
 
 Surveyed station platform outlines with height. Each outline is
   * clipped to the world and cut back to 1.6 m from every rail centreline (manifest.railTracks), so a
@@ -13,14 +13,14 @@ Output: {"source", "platforms": [{"name", "ring": [[x, z, y], ...], "t": [0|1 pe
          "hall": bool, "shelter": {"x", "z", "yaw", "len", "w"} | null}]}
 Heights are surveyed tops (local y); the layer drops skirts to the runtime terrain.
 
-Run: python data_pipeline\\tlm_layers\\build_tlm_perrons.py
+Run: python data_pipeline\\tlm_layers\\build_tlm_perrons.py [--region <id>]
 """
 import math
 
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
-from _tlm_common import in_world, load_manifest, load_tlm, to_local, write_json
+from _tlm_common import MAX_X, MAX_Z, MIN_X, MIN_Z, in_world, load_manifest, load_tlm, to_local, write_json
 
 TRACK_CLEAR = 1.6     # m from rail axis to platform edge
 TACTILE_DIST = 2.4    # edge midpoint this close to a rail axis -> track-facing edge
@@ -61,11 +61,11 @@ def resample(coords, max_len):
 
 def main():
     m = load_manifest()
-    rails = [LineString([(p[0], p[2]) for p in t["pts"]]) for t in m["railTracks"] if len(t["pts"]) >= 2]
+    rails = [LineString([(p[0], p[2]) for p in t["pts"]]) for t in m.get("railTracks", []) if len(t["pts"]) >= 2]
     rail_union = unary_union(rails)
     rail_clear = rail_union.buffer(TRACK_CLEAR, quad_segs=4)
     halls = [box(c["minX"], c["minZ"], c["maxX"], c["maxZ"]) for c in m.get("stationCanopies", [])]
-    world = box(-1500, -2000, 1500, 2500)
+    world = box(MIN_X, MIN_Z, MAX_X, MAX_Z)
 
     stops = []
     for f in load_tlm("haltestelle")["features"]:
@@ -92,8 +92,8 @@ def main():
         hfn = ring_height_fn(ring3)
         cut = pg.intersection(world).difference(rail_clear)
         parts = [cut] if cut.geom_type == "Polygon" else list(getattr(cut, "geoms", []))
-        name = min(stops, key=lambda s: (s[1] - cen.x) ** 2 + (s[2] - cen.y) ** 2)
-        st_name = name[0] if math.hypot(name[1] - cen.x, name[2] - cen.y) < 400 else ""
+        name = min(stops, key=lambda s: (s[1] - cen.x) ** 2 + (s[2] - cen.y) ** 2) if stops else None
+        st_name = name[0] if name and math.hypot(name[1] - cen.x, name[2] - cen.y) < 400 else ""
         for part in parts:
             if part.geom_type != "Polygon" or part.area < 12.0:
                 continue

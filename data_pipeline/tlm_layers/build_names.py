@@ -1,22 +1,24 @@
 """
-Build app/public/data/v4/tlm/names.json: official swisstopo place names for the map labels, the area
-title and discovery names. Runs offline from the raw caches (nothing is downloaded):
+Build app/public/data/<map>/tlm/names.json: official swisstopo place names for the map labels, the area
+title and discovery names. Runs offline from the map's raw caches (nothing is downloaded; paths from
+region.py: region.tlm_file(<layer>) / region.tagged(<stem>), e.g. raw/tlm3d_flurname_zug_v4.json for Zug,
+raw/<map>/tlm3d_flurname.json for the other maps). A missing cache is skipped:
 
-  raw/tlm3d_siedlungsname_zentrum_zug_v4.json   quarters, quarter parts, localities (+ population class)
-  raw/tlm3d_flurname_zug_v4.json                field and local names
-  raw/tlm3d_name_pkt_zug_v4.json                summits and passes
-  raw/tlm3d_gebietsname_zug_v4.json             area names (forests); Grossregion rows are dropped
-  raw/tlm3d_nutzungsareal_zug_v4.json           named land-use areas -> points of interest
-  raw/tlm3d_freizeitareal_zug_v4.json           named leisure areas  -> points of interest
-  raw/tlm3d_stehendes_gewaesser_zug_v4.json     Zugersee label position
-  raw/swissnames3d_zug_v4.json                  swissNAMES3D: school names, streams, named buildings,
-                                                chapels, terrain names the TLM layers lack
-  raw/swissboundaries3d_zug_v4.json             municipal boundary lines + municipality polygons
+  tlm3d_siedlungsname_zentrum   quarters, quarter parts, localities (+ population class)
+  tlm3d_flurname                field and local names
+  tlm3d_name_pkt                summits and passes
+  tlm3d_gebietsname             area names (forests); Grossregion rows are dropped
+  tlm3d_nutzungsareal           named land-use areas -> points of interest
+  tlm3d_freizeitareal           named leisure areas  -> points of interest
+  tlm3d_stehendes_gewaesser     label of the map's lake (region.LAKE_NAME), if it has one
+  swissnames3d                  swissNAMES3D: school names, streams, named buildings,
+                                chapels, terrain names the TLM layers lack
+  swissboundaries3d             municipal boundary lines + municipality polygons
 
 Refresh the two non-TLM caches with tlm_layers/fetch_names_boundaries.py, the TLM ones with
 fetch_v4_tlm_layer.py <member>.
 
-Output (local metres, x = E - 2682000, z = -(N - 1224000), y = Z - 413.72):
+Output (local metres, x = E - ORIGIN_E, z = -(N - ORIGIN_N), y = Z - lake level):
   places[]: name, kind, cat (poi category), imp (1..5 label importance), x, z, y,
             r   area radius in m (> 0: the place names the area around it, weighted Voronoi d / r),
             dr  discovery radius in m (0: not discoverable),
@@ -24,13 +26,14 @@ Output (local metres, x = E - 2682000, z = -(N - 1224000), y = Z - 413.72):
   boundaries[]: {kind: "municipal", pts: [[x, z], ...]} clipped to the world
   municipalities[]: {name, poly: [[[x, z], ...], ...]} clipped + simplified outlines (area fallback)
 
-Run:  python data_pipeline\\tlm_layers\\build_names.py
+Run:  python data_pipeline\\tlm_layers\\build_names.py [--region <id>]
 """
 from __future__ import annotations
 
 import json
 import math
 import os
+import sys
 from collections import Counter
 
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
@@ -38,12 +41,14 @@ from shapely.ops import polylabel, unary_union
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PIPE = os.path.dirname(HERE)
-RAW = os.path.join(PIPE, "raw")
-OUT_DIR = os.path.join(os.path.dirname(PIPE), "app", "public", "data", "v4", "tlm")
+sys.path.insert(0, PIPE)
+import region as R  # noqa: E402  (the map being built: --region, see region.py)
+
+OUT_DIR = R.TLM_OUT_DIR
 OUT = os.path.join(OUT_DIR, "names.json")
 
-ORIGIN_E, ORIGIN_N, LAKE = 2682000.0, 1224000.0, 413.72
-MIN_X, MAX_X, MIN_Z, MAX_Z = -1500.0, 1500.0, -2000.0, 2500.0
+ORIGIN_E, ORIGIN_N, LAKE = R.ORIGIN_E, R.ORIGIN_N, R.lake_level()  # LAKE: height a.s.l. of y = 0
+MIN_X, MAX_X, MIN_Z, MAX_Z = R.MIN_X, R.MAX_X, R.MIN_Z, R.MAX_Z
 WORLD = box(MIN_X, MIN_Z, MAX_X, MAX_Z)
 EDGE_PAD = 25.0  # a label point must lie this far inside the world
 
@@ -56,10 +61,9 @@ def inside(x, z, pad=EDGE_PAD):
     return MIN_X + pad <= x <= MAX_X - pad and MIN_Z + pad <= z <= MAX_Z - pad
 
 
-def load(name):
-    path = os.path.join(RAW, name)
+def load(path):
     if not os.path.exists(path):
-        print(f"[names] missing cache {name}: skipped")
+        print(f"[names] missing cache {os.path.basename(path)}: skipped")
         return None
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -67,7 +71,8 @@ def load(name):
 
 def german(name: str) -> str:
     """Multilingual names come as 'Zugersee | Lac de Zoug | ...'; the German form is listed first for
-    every name inside this world (checked: Zug, Zugersee). Grossregion rows, where it is not, are dropped."""
+    every name inside the Zug world (checked: Zug, Zugersee; a map in another language region needs its own
+    rule). Grossregion rows, where it is not, are dropped."""
     return name.split(" | ")[0].strip()
 
 
@@ -138,18 +143,19 @@ def open_water_point() -> tuple[float, float] | None:
     """Water cell farthest from the shore in the runtime 4 m heightmap (y <= 0.14 m is lake)."""
     import numpy as np
     from scipy import ndimage
-    path = os.path.join(os.path.dirname(OUT_DIR), "terrain_height_4m.bin")
+    path = os.path.join(R.OUT_DIR, "terrain_height_4m.bin")
     if not os.path.exists(path):
         return None
-    nx, nz = 751, 1126
-    y = np.fromfile(path, dtype="<u2", count=nx * nz).reshape(nz, nx) / 50.0 - 10.0
-    water = y <= 0.14
+    hm = R.load_manifest()["meta"]["heightmap"]
+    nx, nz = hm["cols"], hm["rows"]
+    y = np.fromfile(path, dtype="<u2", count=nx * nz).reshape(nz, nx) / hm["scale"] + hm["offset"]
+    water = (y <= 0.14) & (y > R.lake_floor())
     water[:, :1] = water[:, -1:] = water[:1, :] = water[-1:, :] = False  # keep away from the world edge
+    if not water.any():
+        return None
     dist = ndimage.distance_transform_edt(water)
-    # the map shows the north half most; prefer the lake off the town (z < 1000)
-    dist[int((1000 - MIN_Z) / 4):, :] *= 0.6
     iz, ix = np.unravel_index(int(np.argmax(dist)), dist.shape)
-    return MIN_X + ix * 4.0, MIN_Z + iz * 4.0
+    return MIN_X + ix * hm["step"], MIN_Z + iz * hm["step"]
 
 
 class Places:
@@ -181,7 +187,7 @@ class Places:
 
 
 def settlement(places: Places):
-    d = load("tlm3d_siedlungsname_zentrum_zug_v4.json")
+    d = load(R.tlm_file("siedlungsname_zentrum"))
     for ft in d["features"] if d else []:
         a = ft["attrs"]
         e, n, h = ft["paths"][0][0]
@@ -207,7 +213,7 @@ def settlement(places: Places):
 
 
 def points(places: Places):
-    d = load("tlm3d_name_pkt_zug_v4.json")
+    d = load(R.tlm_file("name_pkt"))
     for ft in d["features"] if d else []:
         a = ft["attrs"]
         e, n, h = ft["paths"][0][0]
@@ -216,7 +222,7 @@ def points(places: Places):
         kind = "summit" if "huegel" in art.lower() or "gipfel" in art.lower() else "pass"
         places.add("TLM_NAME_PKT", name=german(a["NAME"]), kind=kind, imp=3 if kind == "summit" else 2,
                    x=x, z=z, y=y, r=180.0, dr=70.0)
-    d = load("tlm3d_flurname_zug_v4.json")
+    d = load(R.tlm_file("flurname"))
     for ft in d["features"] if d else []:
         e, n, h = ft["paths"][0][0]
         x, z, y = local(e, n, h)
@@ -225,7 +231,7 @@ def points(places: Places):
 
 
 def areas(places: Places):
-    d = load("tlm3d_gebietsname_zug_v4.json")
+    d = load(R.tlm_file("gebietsname"))
     for ft in d["features"] if d else []:
         a = ft["attrs"]
         if a["OBJEKTART"] != "Gebiet":
@@ -244,17 +250,17 @@ def areas(places: Places):
         places.add("TLM_GEBIETSNAME", name=german(a["NAME"]), kind="forest", imp=3, x=pt[0], z=pt[1], y=0.0,
                    r=0.0, dr=0.0, poly=[[round(px, 1), round(pz, 1)] for px, pz in ring])
 
-    lake = load("tlm3d_stehendes_gewaesser_zug_v4.json")
+    lake = load(R.tlm_file("stehendes_gewaesser")) if R.LAKE_NAME else None
     names = {german(ft["attrs"].get("NAME", "")) for ft in lake["features"]} if lake else set()
-    if "Zugersee" in names:
+    if R.LAKE_NAME in names:
         # the TLM lake polygons are shoreline strips; label the open water farthest from any shore
         pt = open_water_point()
         if pt:
-            places.add("TLM_STEHENDES_GEWAESSER", name="Zugersee", kind="lake", imp=5, x=pt[0], z=pt[1], y=0.0)
+            places.add("TLM_STEHENDES_GEWAESSER", name=R.LAKE_NAME, kind="lake", imp=5, x=pt[0], z=pt[1], y=0.0)
 
-    for fname, layer in (("tlm3d_nutzungsareal_zug_v4.json", "TLM_NUTZUNGSAREAL"),
-                         ("tlm3d_freizeitareal_zug_v4.json", "TLM_FREIZEITAREAL")):
-        d = load(fname)
+    for cache, layer in (("nutzungsareal", "TLM_NUTZUNGSAREAL"),
+                         ("freizeitareal", "TLM_FREIZEITAREAL")):
+        d = load(R.tlm_file(cache))
         for ft in d["features"] if d else []:
             a = ft["attrs"]
             if not a.get("NAME") or a["OBJEKTART"] not in POI_CAT:
@@ -281,14 +287,16 @@ SN3D_KIND = {
 }
 
 
-def swissnames(places: Places):
-    d = load("swissnames3d_zug_v4.json")
+def swissnames(places: Places, town: str | None):
+    """`town`: the map's main municipality; its generic 'Primarschule <town>' rows rank last at a school site."""
+    d = load(R.tagged("swissnames3d"))
     if not d:
         return
+    generic = (f"Primarschule {town}", "Tagesschule") if town else ("Tagesschule",)
     # drop the informal French / Italian forms; 'k_W' (no value) is kept: most school names carry it
     rows = [r for r in d["rows"] if not r.get("SPRACHCODE", "").startswith(("Franz", "Italien", "Raetorom"))]
     # schools: one row per ISCED level and school; prefer the schoolhouse name ('k_W') at a site,
-    # else the name at the highest level; generic 'Primarschule Zug' only if nothing else
+    # else the name at the highest level; the generic 'Primarschule <town>' only if nothing else
     sites: dict[tuple, list] = {}
     for r in rows:
         if r["OBJEKTART"] == "Schul- und Hochschulareal":
@@ -296,7 +304,7 @@ def swissnames(places: Places):
     for site in sites.values():
         def rank(r):
             lvl = r.get("ISCED_STUFE", "")
-            return (lvl == "k_W", not short_label(r["NAME"]).startswith(("Primarschule Zug", "Tagesschule")),
+            return (lvl == "k_W", not short_label(r["NAME"]).startswith(generic),
                     lvl, -len(r["NAME"]))
         best = max(site, key=rank)
         x, z, y = local(best["E"], best["N"], best["Z"])
@@ -323,7 +331,7 @@ def swissnames(places: Places):
 
 
 def boundaries():
-    d = load("swissboundaries3d_zug_v4.json")
+    d = load(R.tagged("swissboundaries3d"))
     lines, munis = [], []
     if not d:
         return lines, munis
@@ -354,9 +362,12 @@ def main():
     settlement(places)
     points(places)
     areas(places)
-    swissnames(places)
     lines, munis = boundaries()
-    # neighbouring municipalities get a label on their side of the border (Zug is the town label)
+    # the map's main municipality: the one whose polygon covers most of the world box
+    town = max(munis, key=lambda m: m["areaKm2"])["name"] if munis else None
+    swissnames(places, town)
+    # neighbouring municipalities get a label on their side of the border (a municipality that already has a
+    # place of its name, like the town itself, gets none)
     for m in munis:
         if m["label"] and not places.find(m["name"], m["label"][0], m["label"][1], 1e9):
             lx, lz = m["label"]

@@ -6,12 +6,13 @@
 import { useEffect, useState } from "react";
 import type { TransitStop, WorldManifest } from "../../v3/types";
 import { WORLD_BOUNDS } from "./landmarks";
+import { MAP, dataUrl } from "../../maps";
 
-export const MAP_IMAGE_URL = "/data/v4/ui_map.png";
-const MANIFEST_URL = "/data/v4/world_manifest.json";
+export const MAP_IMAGE_URL = dataUrl("ui_map.png");
+const MANIFEST_URL = dataUrl("world_manifest.json");
 
-/** Basemap geometry; must match bake_ui_map.py (1200 x 1800 px, 2.5 m/px, north up). */
-export const MAP_MPP = 2.5;
+/** Basemap geometry as baked by bake_ui_map.py (north up; 2.5 m/px, coarser on a large map). */
+export const MAP_MPP = MAP.mapMpp ?? 2.5;
 export const MAP_W = (WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX) / MAP_MPP;
 export const MAP_H = (WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ) / MAP_MPP;
 

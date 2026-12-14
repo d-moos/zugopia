@@ -1,8 +1,8 @@
 """
-swissTLM3D sports grounds -> app/public/data/v4/tlm/sports.json
+swissTLM3D sports grounds -> app/public/data/<map>/tlm/sports.json
 
-Reads raw/tlm3d_sportbaute_ply_zug_v4.json (41 `Sportplatz` rectangles) and
-raw/tlm3d_sportbaute_lin_zug_v4.json (1 `Laufbahn`).
+Reads the map's tlm3d_sportbaute_ply cache (region.tlm_file; Zug: 41 `Sportplatz` rectangles) and
+tlm3d_sportbaute_lin (Zug: 1 `Laufbahn`). A missing cache counts as no features.
 
 Each pitch becomes an oriented rectangle [cx, cz, length, width, yaw, kind], the marking style picked
 from its size (every TLM Sportplatz is a 4-corner rectangle):
@@ -16,7 +16,7 @@ The running track becomes polylines (centre of a 7 m red band), clipped to the w
 Skipped: pitches more than 25 % covered by building footprints (sports-hall roofs), on the lake, or
 outside the world.
 
-Run:  python data_pipeline\\tlm_layers\\tlm_sports.py
+Run:  python data_pipeline\\tlm_layers\\tlm_sports.py [--region <id>]
 """
 from _common import *
 

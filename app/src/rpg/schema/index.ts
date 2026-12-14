@@ -284,19 +284,21 @@ export type InteriorProp = z.infer<typeof InteriorPropSchema>;
 export const InteriorDefSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   nameKey: z.string().min(1),
-  style: z.enum(["bakery", "zytturm", "cafe", "burg_hall"]).default("bakery"),
-  width: z.number().min(6).max(32).default(14),
-  depth: z.number().min(6).max(32).default(12),
-  height: z.number().min(3).max(14).default(5.5),
+  style: z.enum(["bakery", "zytturm", "cafe", "burg_hall", "arena"]).default("bakery"),
+  width: z.number().min(6).max(90).default(14),
+  depth: z.number().min(6).max(60).default(12),
+  height: z.number().min(3).max(24).default(5.5),
   wallColor: z.string().default("#f6ead7"),
   floorColor: z.string().default("#b88656"),
   ambientColor: z.string().default("#fff2dc"),
   overworldDoor: z.object({
-    x: z.number(),
-    z: z.number(),
+    // A hero building places its own door (data_pipeline/heroes.json -> manifest.heroes[].door):
+    // such an interior leaves the four coordinates out.
+    x: z.number().default(0),
+    z: z.number().default(0),
     labelKey: z.string().min(1),
-    exitX: z.number(),
-    exitZ: z.number(),
+    exitX: z.number().default(0),
+    exitZ: z.number().default(0),
   }),
   spawn: z.object({
     x: z.number(),

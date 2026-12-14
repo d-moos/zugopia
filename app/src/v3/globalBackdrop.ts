@@ -4,6 +4,7 @@ import { GlobalTerrainSampler, WorldManifest } from "./types";
 import { applyOcclusionCutoutToObject } from "./occlusionCutout";
 import { buildStreams } from "./streams";
 import { createClockFaceTexture, createPlasterTexture, createZytturmRoofTexture } from "../textures";
+import { dataUrl, MAP } from "../maps";
 
 /**
  * Merges all static child Meshes of a hero landmark group by shared Material,
@@ -401,12 +402,13 @@ function buildLandmarkAccents(
   }
 
   // Landsgemeindeplatz Historic Lakeside Musikpavillon firmly on the dry upper-right flagstone square!
-  let gx = -444;
-  const gz = -598;
-  while (sampler.sample(gx, gz) < 1.35 && gx < -390) {
+  if (!MAP.pavilion) return lg;
+  let gx = MAP.pavilion[0];
+  const gz = MAP.pavilion[1];
+  while (sampler.sample(gx, gz) < 1.35 && gx < MAP.pavilion[0] + 54) {
     gx += 4;
   }
-  const gy = Math.max(0.55, sampler.sample(gx, gz));
+  const gy = sampler.standY(gx, gz, 0.55);
   const pav = new THREE.Group();
   pav.position.set(gx, gy, gz);
   const plinth = new THREE.Mesh(
@@ -444,7 +446,7 @@ function buildLandmarkAccents(
     [-476, -586],
     [-475, -608],
   ].forEach(([px, pz], idx) => {
-    const py = Math.max(0.45, sampler.sample(px, pz));
+    const py = sampler.standY(px, pz, 0.45);
     const box = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.65, 2.1), planterStoneMat);
     box.position.set(px, py + 0.32, pz);
     box.castShadow = true;
@@ -484,7 +486,7 @@ function keepBackdropUnderTerrain(
   for (let z = sampler.minZ; z <= sampler.maxZ; z += sampler.step) {
     for (let x = sampler.minX; x <= sampler.maxX; x += sampler.step) {
       const h = sampler.sample(x, z);
-      if (h <= 0.14) continue; // lake: the water covers whatever is below it
+      if (sampler.isLakeAt(x, z)) continue; // lake: the water covers whatever is below it
       const limit = Math.min(h, sampler.sampleRenderedMesh(x, z, chunkSize)) - BACKDROP_CLEARANCE;
       const ix = Math.min(segX - 1, Math.floor((x - sampler.minX) / stepX));
       const iz = Math.min(segZ - 1, Math.floor((z - sampler.minZ) / stepZ));
@@ -511,17 +513,38 @@ function createWaterDepthTexture(sampler: GlobalTerrainSampler): THREE.DataTextu
   const cols = sampler.cols;
   const rows = sampler.rows;
   const rgba = new Uint8Array(cols * rows * 4);
+  // Maps with land below the lake: cells within 8 m of a lake cell (elsewhere low ground is dry)
+  let nearLake: Uint8Array | null = null;
+  if (sampler.hasLowland) {
+    nearLake = new Uint8Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!sampler.isLakeAt(sampler.minX + c * sampler.step, sampler.minZ + r * sampler.step)) continue;
+        for (let dr = -2; dr <= 2; dr++) {
+          for (let dc = -2; dc <= 2; dc++) {
+            const rr = r + dr;
+            const cc = c + dc;
+            if (rr >= 0 && rr < rows && cc >= 0 && cc < cols) nearLake[rr * cols + cc] = 1;
+          }
+        }
+      }
+    }
+  }
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const wx = sampler.minX + c * sampler.step;
       const wz = sampler.minZ + r * sampler.step;
-      const h = sampler.sample(wx, wz);
+      const h0 = sampler.sample(wx, wz);
+      // Dry ground at or below the lake level away from the lake (a valley past the outlet): written
+      // as dry, and flagged in G so the shader draws no water over it although the plane lies above it
+      const lowland = nearLake !== null && h0 <= 0.6 && !nearLake[r * cols + c];
+      const h = lowland ? Math.max(1.0, h0) : h0;
       // Encode elevation around waterline [-2m .. +6m] into [0..255] with high shoreline precision!
       const norm = Math.max(0, Math.min(1, (h + 2.0) / 8.0));
       const v = Math.round(norm * 255);
       const idx = (r * cols + c) * 4;
       rgba[idx] = v;
-      rgba[idx + 1] = v;
+      rgba[idx + 1] = lowland ? 0 : 255;
       rgba[idx + 2] = v;
       rgba[idx + 3] = 255;
     }
@@ -554,7 +577,7 @@ interface LakeDepthMeta {
  */
 async function loadLakeDepthTexture(): Promise<{ tex: THREE.DataTexture; meta: LakeDepthMeta } | null> {
   try {
-    const base = `${import.meta.env.BASE_URL}data/v4/tlm/`;
+    const base = dataUrl("tlm/");
     const metaRes = await fetch(`${base}lake_depth.json`);
     if (!metaRes.ok) return null;
     const meta = (await metaRes.json()) as LakeDepthMeta;
@@ -593,8 +616,10 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
   const depth = b.maxZ - b.minZ;
 
   // 1. Global Low-Res Mountain & Valley Backdrop Mesh (1 draw call, centered on manifest bounds!)
-  const segX = 220; // ~14 m x 16 m: halves how far gullies pull the surface down
-  const segZ = 280;
+  // ~14 m x 16 m on a 3 x 4.5 km map (halves how far gullies pull the surface down), same density on
+  // larger maps up to ~19 m on a 9 x 12.5 km one
+  const segX = Math.min(480, Math.max(220, Math.round((220 * width) / 3000)));
+  const segZ = Math.min(640, Math.max(280, Math.round((280 * depth) / 4500)));
   const bgGeo = new THREE.PlaneGeometry(width, depth, segX, segZ);
   bgGeo.rotateX(-Math.PI / 2);
   bgGeo.translate((b.minX + b.maxX) * 0.5, 0, (b.minZ + b.maxZ) * 0.5);
@@ -610,9 +635,10 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
     const wx = pos.getX(i);
     const wz = pos.getZ(i);
     const h = sampler.sample(wx, wz);
-    pos.setY(i, h <= 0.14 ? -3.5 : h - 2.2);
+    const lake = sampler.isLakeAt(wx, wz);
+    pos.setY(i, lake ? -3.5 : h - 2.2);
 
-    if (h <= 0.14) tmp.copy(cLakebed);
+    if (lake) tmp.copy(cLakebed);
     else if (h < 180) tmp.copy(cValley).lerp(cAlpine, h / 180);
     else tmp.copy(cAlpine).lerp(cSummit, Math.min(1, (h - 180) / 380));
 
@@ -695,7 +721,10 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
         // Sample exact 10m terrain elevation underneath this water pixel!
         vec2 hUv = (vWorldPos.xz - uBounds.xy) / uBounds.zw;
         float inMap = step(0.0, hUv.x) * step(hUv.x, 1.0) * step(0.0, hUv.y) * step(hUv.y, 1.0);
-        float hEncoded = texture2D(uHeightTex, clamp(hUv, 0.0, 1.0)).r;
+        vec4 hTexel = texture2D(uHeightTex, clamp(hUv, 0.0, 1.0));
+        float hEncoded = hTexel.r;
+        // Dry land lying below the lake level: this plane passes over it, there is no water
+        if (inMap > 0.5 && hTexel.g < 0.5) discard;
         float terrainH = mix(-2.0, hEncoded * 8.0 - 2.0, inMap);
 
         // Animated toy caustic web
@@ -791,11 +820,17 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
     `,
   });
 
-  const waterGeo = new THREE.PlaneGeometry(14000, 16000, 90, 90);
+  // The plane reaches ~5 km beyond the map on every side (hand-set west shift on the first map kept)
+  const waterShiftX = MAP.ambience?.quay ? -2200 - (b.minX + b.maxX) * 0.5 : 0;
+  const waterGeo = new THREE.PlaneGeometry(Math.max(14000, width + 10000), Math.max(16000, depth + 10000), 90, 90);
   waterGeo.rotateX(-Math.PI / 2);
-  const waterMesh = new THREE.Mesh(waterGeo, waterMat);
-  waterMesh.position.set(-2200, 0.24, (b.minZ + b.maxZ) * 0.5);
-  waterMesh.name = "lake";
+  // A map without a lake stands on a plain of meadow instead of in the water
+  const waterMesh = new THREE.Mesh(
+    waterGeo,
+    manifest.meta.lake === null ? new THREE.MeshStandardMaterial({ color: "#a5d873", roughness: 0.95, metalness: 0 }) : waterMat
+  );
+  waterMesh.position.set((b.minX + b.maxX) * 0.5 + waterShiftX, 0.24, (b.minZ + b.maxZ) * 0.5);
+  waterMesh.name = manifest.meta.lake === null ? "surround" : "lake";
   group.add(waterMesh);
 
   // 3. Streams: smooth flowing ribbons with banks (shares the lake's colours and clock)
@@ -823,6 +858,10 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
   // 5. Distant Stylized Swiss Alps + Floating Toy Clouds
   const peakMat = new THREE.MeshStandardMaterial({ color: "#8fb7d9", roughness: 0.85 });
   const snowMat = new THREE.MeshStandardMaterial({ color: "#f6fbff", roughness: 0.55 });
+  // Laid out around a 3 x 4.5 km map (x -1500..1500, z -2000..2500) and kept that far outside any map's
+  // edge: on a larger map the same coordinates would stand in the middle of the playable ground.
+  const beyond = (v: number, oldMin: number, oldMax: number, min: number, max: number) =>
+    v < oldMin ? min + (v - oldMin) : v > oldMax ? max + (v - oldMax) : min + ((v - oldMin) / (oldMax - oldMin)) * (max - min);
   const peaks = [
     { x: -4600, z: 3800, r: 1400, h: 1100 },
     { x: -5800, z: 1200, r: 1600, h: 1350 },
@@ -837,7 +876,7 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
     const cap = new THREE.Mesh(new THREE.ConeGeometry(pk.r * 0.36, pk.h * 0.36, 7), snowMat);
     cap.position.y = pk.h * 0.78;
     pg.add(cone, cap);
-    pg.position.set(pk.x, -20, pk.z);
+    pg.position.set(beyond(pk.x, -1500, 1500, b.minX, b.maxX), -20, beyond(pk.z, -2000, 2500, b.minZ, b.maxZ));
     group.add(pg);
   }
 

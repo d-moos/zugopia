@@ -12,6 +12,7 @@ import { usePinStore } from "./hud/pinStore";
 import { QuestBanner } from "./hud/QuestBanner";
 import { Radar } from "./hud/Radar";
 import { uiThemeToCssVars } from "./uiTheme";
+import { MAP } from "../maps";
 
 interface RpgHudProps {
   onInteract: () => void;
@@ -113,7 +114,7 @@ export const RpgHud: React.FC<RpgHudProps> = ({ onInteract }) => {
       {import.meta.env.DEV && <DevLayer />}
       {import.meta.env.DEV && <PinTool />}
       <div className="hud-attribution">
-        Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug
+        {MAP.attribution}
       </div>
     </div>
   );

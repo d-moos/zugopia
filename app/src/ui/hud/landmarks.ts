@@ -1,7 +1,8 @@
 import { municipalityAt, placeAt, type PlaceName } from "./placeNames";
+import { MAP } from "../../maps";
 
 /**
- * Single source of truth for named districts / landmarks.
+ * Named districts / landmarks of the selected map.
  * `name` is the key stored in RpgState.discoveredLandmarks (kept identical to the old region names
  * so existing saves stay valid).
  */
@@ -23,19 +24,10 @@ export interface Landmark {
   aliases?: string[];
 }
 
-export const LANDMARKS: Landmark[] = [
-  { id: "seepromenade", name: "Landsgemeindeplatz & Seepromenade", short: "Seepromenade", blurb: "Lakefront square with wooden piers and the MS Zug steamer.", x: -485, z: -580, travel: { x: -496, z: -592 }, kind: "lake" },
-  { id: "zytturm", name: "Zug Altstadt & Zytturm", short: "Zytturm", blurb: "The old town clocktower at Kolinplatz.", x: -380, z: -465, travel: { x: -392, z: -447 }, kind: "town", aliases: ["Altstadt"] },
-  { id: "burg", name: "Burg Zug & St. Oswald", short: "Burg Zug", blurb: "Half-timbered keep inside its ring wall, next to St. Oswald.", x: -270, z: -360, travel: { x: -271, z: -342 }, kind: "castle", aliases: ["Burg Zug"] },
-  { id: "zug_bhf", name: "Zug Bahnhof & Metalli", short: "Bahnhof", blurb: "Glass-and-steel station hall where trains and buses meet.", x: -358, z: -1310, travel: { x: -354, z: -1324 }, kind: "station" },
-  { id: "herti", name: "Herti & Schutzengel", short: "Herti", blurb: "Quiet western quarter between the tracks and the lake.", x: -990, z: -1303, kind: "town", aliases: ["Herti"] },
-  { id: "guthirt", name: "Guthirt & Neustadt", short: "Guthirt", blurb: "The newer town north-east of the station.", x: -160, z: -1580, kind: "town", aliases: ["Guthirt"] },
-  { id: "oberwil", name: "Oberwil bei Zug (See)", short: "Oberwil", blurb: "Lakeside village south of the city.", x: -987, z: 1445, kind: "lake", aliases: ["Oberwil b. Zug", "Oberwil"] },
-  { id: "schoenegg", name: "Schönegg (Zugerbergbahn)", short: "Schönegg", blurb: "Lower station of the Zugerberg funicular.", x: 101, z: 1176, travel: { x: 88, z: 1184 }, kind: "station", aliases: ["Schönegg"] },
-  { id: "zugerberg", name: "Zugerberg Summit & Hochwacht", short: "Zugerberg", blurb: "The summit, 1,038 m, with alpine trails and wide views.", x: 1025, z: 1945, travel: { x: 1008, z: 1938 }, kind: "mountain", aliases: ["Zugerberg"] },
-];
+/** Landmarks of the selected map (regions.json + heroes.json, via maps.json). */
+export const LANDMARKS: Landmark[] = MAP.landmarks;
 
-export const WORLD_BOUNDS = { minX: -1500, maxX: 1500, minZ: -2000, maxZ: 2500 };
+export const WORLD_BOUNDS = MAP.bounds;
 
 /** Nearest hand-placed landmark (always one of LANDMARKS). */
 export function nearestHandLandmark(x: number, z: number): Landmark {
@@ -109,7 +101,7 @@ export function nearestLandmark(x: number, z: number): Landmark {
   const place = placeAt(x, z);
   if (place) return landmarkForPlace(place.name) ?? landmarkFromPlace(place);
   const muni = municipalityAt(x, z);
-  if (muni && muni !== "Zug") return landmarkFromPlace({ name: muni, x, z, kind: "municipality" });
+  if (muni && muni !== MAP.homeMuni) return landmarkFromPlace({ name: muni, x, z, kind: "municipality" });
   return hand;
 }
 

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { WorldLayer } from "./index";
+import { dataUrl } from "../../maps";
 
 /**
  * swissTLM3D 'Hafensteg' harbour jetties that the AV 'Landungssteg' piers (av_structures.bin) do not
@@ -24,7 +25,7 @@ const PILE_SPACING = 3.5;
 const layer: WorldLayer = {
   name: "tlm-hafenstege",
   async install({ sampler, chunkManager }) {
-    const res = await fetch("/data/v4/tlm/hafenstege.json");
+    const res = await fetch(dataUrl("tlm/hafenstege.json"));
     if (!res.ok) return;
     const data = (await res.json()) as JettyData;
     if (!data.jetties.length) return;

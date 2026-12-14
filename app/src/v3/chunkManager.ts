@@ -24,6 +24,7 @@ import { FootprintIndex } from "./footprintIndex";
 import { applyOcclusionCutout, NO_BUILDING } from "./occlusionCutout";
 import { TlmSpatialIndex } from "./tlmSpatial";
 import { applyGroundMaterial, loadGroundDetail } from "./groundMaterial";
+import { dataUrl } from "../maps";
 
 interface LoadedChunk {
   key: string;
@@ -349,6 +350,73 @@ export class ChunkManager {
     this.activeChunkCount = this.loaded.size;
   }
 
+  /**
+   * Splits the quads the sampler marks as fine (around road underpass portals) into 2 x 2 half quads,
+   * with the same diagonal as PlaneGeometry. Returns null when the chunk has none.
+   */
+  private refineTerrainQuads(
+    plane: THREE.BufferGeometry,
+    meta: ChunkMeta,
+    cs: number,
+    segs: number
+  ): THREE.BufferGeometry | null {
+    if (!this.sampler.hasFineQuads) return null;
+    const gx0 = meta.cx * segs;
+    const gz0 = meta.cz * segs;
+    const fine: boolean[] = new Array(segs * segs);
+    let any = false;
+    for (let iz = 0; iz < segs; iz++) {
+      for (let ix = 0; ix < segs; ix++) {
+        const f = this.sampler.isFineQuad(gx0 + ix, gz0 + iz);
+        fine[iz * segs + ix] = f;
+        any = any || f;
+      }
+    }
+    if (!any) return null;
+
+    const n1 = segs + 1;
+    const half = cs / segs / 2;
+    const span = 2 * segs + 1;
+    const positions = Array.from(plane.attributes.position.array as Float32Array);
+    const uvs = Array.from(plane.attributes.uv.array as Float32Array);
+    const extra = new Map<number, number>();
+    // Vertex on the half-quad lattice of this chunk (hx, hz in 0..2*segs)
+    const vert = (hx: number, hz: number): number => {
+      if ((hx & 1) === 0 && (hz & 1) === 0) return (hx >> 1) + n1 * (hz >> 1);
+      const key = hx + hz * span;
+      let id = extra.get(key);
+      if (id === undefined) {
+        id = positions.length / 3;
+        positions.push(-cs * 0.5 + hx * half, this.sampler.meshVertexHeight(2 * gx0 + hx, 2 * gz0 + hz, cs), -cs * 0.5 + hz * half);
+        uvs.push(hx / (2 * segs), 1 - hz / (2 * segs));
+        extra.set(key, id);
+      }
+      return id;
+    };
+    const index: number[] = [];
+    const quad = (hx: number, hz: number, step: number) => {
+      const a = vert(hx, hz);
+      const b = vert(hx, hz + step);
+      const c = vert(hx + step, hz + step);
+      const d = vert(hx + step, hz);
+      index.push(a, b, d, b, c, d);
+    };
+    for (let iz = 0; iz < segs; iz++) {
+      for (let ix = 0; ix < segs; ix++) {
+        if (!fine[iz * segs + ix]) {
+          quad(ix * 2, iz * 2, 2);
+          continue;
+        }
+        for (let sz = 0; sz < 2; sz++) for (let sx = 0; sx < 2; sx++) quad(ix * 2 + sx, iz * 2 + sz, 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(index);
+    return geo;
+  }
+
   private buildChunkTerrain(
     meta: ChunkMeta,
     disposables: (THREE.BufferGeometry | THREE.Texture | THREE.Material)[],
@@ -358,7 +426,7 @@ export class ChunkManager {
     const cs = this.manifest.meta.chunkSize;
     // Crisp 8m terrain quads (62x62 per 500m chunk) -> faithfully reproduces carved railway beds!
     const segs = TERRAIN_CHUNK_SEGS;
-    const geo = new THREE.PlaneGeometry(cs, cs, segs, segs);
+    let geo: THREE.BufferGeometry = new THREE.PlaneGeometry(cs, cs, segs, segs);
     geo.rotateX(-Math.PI / 2);
 
     const x0 = meta.cx * cs;
@@ -367,13 +435,17 @@ export class ChunkManager {
     for (let i = 0; i < pos.count; i++) {
       const wx = x0 + cs * 0.5 + pos.getX(i);
       const wz = z0 + cs * 0.5 + pos.getZ(i);
-      const h = this.sampler.sample(wx, wz);
-      pos.setY(i, h <= 0.14 ? -1.8 : h);
+      pos.setY(i, this.sampler.isLakeAt(wx, wz) ? -1.8 : this.sampler.sample(wx, wz));
+    }
+    const refined = this.refineTerrainQuads(geo, meta, cs, segs);
+    if (refined) {
+      geo.dispose();
+      geo = refined;
     }
     geo.computeVertexNormals();
     disposables.push(geo);
 
-    const cadTex = this.texLoader.load(`/data/v4/chunks/t_${meta.cx}_${meta.cz}.png`, (tex) => {
+    const cadTex = this.texLoader.load(dataUrl(`chunks/t_${meta.cx}_${meta.cz}.png`), (tex) => {
       // Extract 64x64 grass channel mask once for strict 3D grass placement!
       const img = tex.image as HTMLImageElement;
       if (img) {
@@ -417,7 +489,7 @@ export class ChunkManager {
     this.loading.add(key);
 
     try {
-      const resp = await fetch(`/data/v4/chunks/b_${key}.bin`);
+      const resp = await fetch(dataUrl(`chunks/b_${key}.bin`));
       if (!resp.ok) {
         this.loading.delete(key);
         return;

@@ -1,23 +1,26 @@
 """
 Bake the stylised storybook basemap used by the HUD radar and the map page.
 
+The map comes from region.py (--region <id>); <out> is its output folder (app/public/data/v4 for Zug).
+
 Inputs (runtime assets only, nothing is downloaded and build_v4_zug.py is not rerun):
-  app/public/data/v4/terrain_height_4m.bin   Uint16 751 x 1126, y = v / 50 - 10 (m above lake level)
-  app/public/data/v4/chunks/t_{cx}_{cz}.png  512 x 512 RGB cadastral splat per 500 m chunk
-  app/public/data/v4/chunks/b_{cx}_{cz}.bin  roof triangle buckets (building footprints)
-  app/public/data/v4/world_manifest.json     rails, funicular, rivers, ship route
-  app/public/data/v4/tlm/names.json          municipal boundary (tlm_layers/build_names.py); optional
+  <out>/terrain_height_4m.bin   Uint16 grid (Zug: 751 x 1126), y = v / 50 - 10 (m above lake level; size and
+                                encoding from manifest.meta.heightmap)
+  <out>/chunks/t_{cx}_{cz}.png  512 x 512 RGB cadastral splat per 500 m chunk
+  <out>/chunks/b_{cx}_{cz}.bin  roof triangle buckets (building footprints)
+  <out>/world_manifest.json     rails, funicular, rivers, ship route
+  <out>/tlm/names.json          municipal boundary (tlm_layers/build_names.py); optional
 
 Outputs:
-  app/public/data/v4/ui_map.png   1200 x 1800 px, 2.5 m/px, north up (row 0 = z -2000, col 0 = x -1500)
-  app/public/data/v4/ui_map.json  bounds / pixel size
+  <out>/ui_map.png   the world box at 2.5 m/px, north up (row 0 = minZ, col 0 = minX; Zug: 1200 x 1800 px)
+  <out>/ui_map.json  bounds / pixel size
 
 Orientation (verified against chunkManager.ts and the data):
   chunk PNG row 0 = north edge (z = cz*500), col 0 = west edge (x = cx*500). PlaneGeometry.rotateX(-pi/2)
   puts uv.v = 1 at local z = -250 and TextureLoader flipY maps image row 0 to v = 1. Overlaying the
   manifest railTracks on the mosaic lines them up with the splat's rail corridors.
 
-Run:  python data_pipeline/bake_ui_map.py
+Run:  python data_pipeline/bake_ui_map.py [--region <id>]
 """
 from __future__ import annotations
 
@@ -30,14 +33,17 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "app" / "public" / "data" / "v4"
+import region  # the map being built: --region, see region.py
 
-MIN_X, MAX_X, MIN_Z, MAX_Z = -1500.0, 1500.0, -2000.0, 2500.0
-MPP = 2.5  # metres per output pixel
-W = int(round((MAX_X - MIN_X) / MPP))  # 1200
-H = int(round((MAX_Z - MIN_Z) / MPP))  # 1800
-CS = 500.0
+DATA = Path(region.OUT_DIR)
+
+MIN_X, MAX_X, MIN_Z, MAX_Z = region.MIN_X, region.MAX_X, region.MIN_Z, region.MAX_Z
+MAX_SIDE_PX = 2600
+# metres per output pixel: 2.5 until the longer side would pass MAX_SIDE_PX, then 5, 7.5 ...
+MPP = 2.5 * max(1, math.ceil(max(MAX_X - MIN_X, MAX_Z - MIN_Z) / 2.5 / MAX_SIDE_PX))
+W = int(round((MAX_X - MIN_X) / MPP))  # Zug: 1200
+H = int(round((MAX_Z - MIN_Z) / MPP))  # Zug: 1800
+CS = region.CHUNK_SIZE
 TILE = 512
 SS = 2  # supersampling for vector overlays
 
@@ -69,21 +75,22 @@ ROOF = [hex_rgb(h) for h in ("#d98a5b", "#c96f4a", "#a7958c", "#e6dac4", "#a9c58
 
 # --------------------------------------------------------------------------------------------- inputs
 def load_height() -> np.ndarray:
+    hm = region.load_manifest()["meta"]["heightmap"]
     raw = np.fromfile(DATA / "terrain_height_4m.bin", dtype=np.uint16)
-    rows, cols = 1126, 751
+    rows, cols, step = hm["rows"], hm["cols"], hm["step"]
     assert raw.size == rows * cols, raw.size
-    y = raw.reshape(rows, cols).astype(np.float32) / 50.0 - 10.0
+    y = raw.reshape(rows, cols).astype(np.float32) / hm["scale"] + hm["offset"]
     # sample at the centres of the output pixels (bilinear)
     xs = MIN_X + (np.arange(W) + 0.5) * MPP
     zs = MIN_Z + (np.arange(H) + 0.5) * MPP
-    cc = (xs - MIN_X) / 4.0
-    rr = (zs - MIN_Z) / 4.0
+    cc = (xs - MIN_X) / step
+    rr = (zs - MIN_Z) / step
     R, Cc = np.meshgrid(rr, cc, indexing="ij")
     return ndimage.map_coordinates(y, [R, Cc], order=1, mode="nearest")
 
 
 def load_splat() -> np.ndarray:
-    """Full-resolution mosaic of all chunk splats, float32 0..1, shape (9*512, 6*512, 3)."""
+    """Full-resolution mosaic of all chunk splats, float32 0..1, shape (Zug: 9*512, 6*512, 3)."""
     ncx = int((MAX_X - MIN_X) / CS)
     ncz = int((MAX_Z - MIN_Z) / CS)
     mos = np.zeros((ncz * TILE, ncx * TILE, 3), np.float32)
@@ -169,7 +176,7 @@ def round_line(draw, pts, fill, width):
 def main() -> None:
     print(f"[ui_map] output {W} x {H} px at {MPP} m/px")
     y = load_height()
-    water = y <= WATER_Y
+    water = (y <= WATER_Y) & (y > region.lake_floor())  # not the dry land below the lake level
     # tidy specks: tiny ponds / dry islands in the lake
     water = ndimage.binary_opening(water, iterations=1)
     water = ndimage.binary_closing(water, iterations=2)
@@ -219,7 +226,7 @@ def main() -> None:
     img = img * k[..., None]
 
     # ---- faint contour lines every 50 m on land
-    lvl = np.floor((ys + 413.72) / 50.0)
+    lvl = np.floor((ys + region.lake_level()) / 50.0)
     contour = (np.abs(np.diff(lvl, axis=0, prepend=lvl[:1])) + np.abs(np.diff(lvl, axis=1, prepend=lvl[:, :1]))) > 0
     contour &= ~water
     img[contour] = img[contour] * 0.93

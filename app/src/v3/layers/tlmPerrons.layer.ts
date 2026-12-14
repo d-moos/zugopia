@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { WorldLayer } from "./index";
+import { dataUrl } from "../../maps";
 
 /**
  * Surveyed swissTLM3D 'Perron' station platforms (asset: /data/v4/tlm/perrons.json, written by
@@ -84,7 +85,7 @@ function nameBoardTexture(name: string): THREE.CanvasTexture {
 const layer: WorldLayer = {
   name: "tlm-perrons",
   async install({ sampler, chunkManager }) {
-    const res = await fetch("/data/v4/tlm/perrons.json");
+    const res = await fetch(dataUrl("tlm/perrons.json"));
     if (!res.ok) return;
     const data = (await res.json()) as { platforms: Perron[] };
     const group = new THREE.Group();

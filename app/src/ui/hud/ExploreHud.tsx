@@ -20,6 +20,7 @@ import { discoverablePlaces, getPlaceNames, isNearPlace, onPlaceNamesLoaded, pla
 import { questFeed, useQuestFeed } from "./questFeed";
 import { describeBearing, getTrackedQuest } from "./questSelectors";
 import "./explore.css";
+import { MAP, MAPS, switchMap } from "../../maps";
 
 export interface ExploreHudProps {
   /** Triggers the nearby NPC / door interaction (same as pressing E). */
@@ -102,6 +103,7 @@ export const ExploreHud: React.FC<ExploreHudProps> = ({ onInteract }) => {
         <AreaTitle explore={explore} inInterior={inInterior} />
         <PlaceDiscovery />
         <LocationChip visible={explore} inInterior={inInterior} />
+        <MapSwitcher visible={explore && !inInterior} />
         <TrackerSlot visible={explore} inInterior={inInterior} />
         <BottomRow visible={explore} inInterior={inInterior} />
         <PromptSlot visible={explore} inInterior={inInterior} onInteract={onInteract} />
@@ -172,6 +174,32 @@ const LocationChip: React.FC<{ visible: boolean; inInterior: boolean }> = ({ vis
           Exit
         </button>
       )}
+    </div>
+  );
+};
+
+/* ---- 1b. Map switcher ---------------------------------------------------------------------- */
+
+/** Zug / Seengen / Lenzburg: loads another map (a page load, see maps.ts). Hidden when there is only one. */
+export const MapSwitcher: React.FC<{ visible: boolean }> = ({ visible }) => {
+  if (MAPS.length < 2) return null;
+  return (
+    <div className={`hud-panel hud-ex-maps hud-fx${visible ? "" : " hud-hidden"}`} role="group" aria-label="Map">
+      {MAPS.map((m) => (
+        <button
+          key={m.id}
+          type="button"
+          className={`hud-ex-map${m.id === MAP.id ? " hud-ex-map-on" : ""}`}
+          aria-pressed={m.id === MAP.id}
+          title={m.id === MAP.id ? m.title : `Switch to ${m.title}`}
+          onClick={(e) => {
+            blurAfterClick(e);
+            switchMap(m.id);
+          }}
+        >
+          {m.label}
+        </button>
+      ))}
     </div>
   );
 };

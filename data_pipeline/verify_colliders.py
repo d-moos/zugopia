@@ -1,6 +1,7 @@
 """Check building colliders against the DRAWN WALL triangles in the chunk files.
 
-Reads app/public/data/v4/chunks/b_*.bin and reports
+Reads the chunks/b_*.bin of the map's output folder (region.py: --region <id>; app/public/data/v4 for Zug)
+and reports
   (1) collider outline -> nearest drawn wall line   (large = invisible wall away from any facade)
   (2) drawn wall line  -> is it blocked?            (not blocked = facade you can walk through)
 
@@ -8,7 +9,7 @@ Uses the same even-odd edge test as ChunkManager.testBuilding and only the colli
 each chunk itself, exactly like the runtime lookup. Roofs are deliberately NOT the reference:
 swissBUILDINGS3D 3.0 roofs overhang the walls by 0.3-1.3 m (eaves).
 
-Usage:  python data_pipeline/verify_colliders.py [chunk_dir]
+Usage:  python data_pipeline/verify_colliders.py [--region <id>] [chunk_dir]
 Expected for wall-line footprints: (1) median < 0.1 m, (2) 0.0 %.
 """
 import glob
@@ -20,10 +21,12 @@ import numpy as np
 from scipy.ndimage import binary_dilation
 from scipy.spatial import cKDTree
 
-CHUNK = 500.0
+import region as R  # the map being checked: --region, see region.py
+
+CHUNK = R.CHUNK_SIZE
 RES = 0.25
-X0, Z0 = -1500.0, -2000.0
-W, H = int(3000 / RES), int(4500 / RES)
+X0, Z0 = R.MIN_X, R.MIN_Z
+W, H = int((R.MAX_X - R.MIN_X) / RES), int((R.MAX_Z - R.MIN_Z) / RES)
 HEADER_N = 21
 
 
@@ -69,8 +72,7 @@ def stamp_polygon(tile, c, edges, ox, oz):
 
 
 def main():
-    chunk_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-        os.path.dirname(__file__), "..", "app", "public", "data", "v4", "chunks")
+    chunk_dir = sys.argv[1] if len(sys.argv) > 1 else R.CHUNK_DIR
     wall_pts, col_pts = [], []
     blocked = np.zeros((H, W), dtype=bool)
     n = int(CHUNK / RES)
@@ -106,8 +108,14 @@ def main():
                 for e in edges[int(c[4]) : int(c[4]) + int(c[5])]:
                     col_pts.append(densify(e[:2].astype(np.float64), e[2:].astype(np.float64), 0.5))
         px, pz = int((ox - X0) / RES), int((oz - Z0) / RES)
+        if not (0 <= px <= W - n and 0 <= pz <= H - n):
+            print(f"WARNING: {os.path.basename(path)} lies outside the world box of '{R.ID}': skipped")
+            continue
         blocked[pz : pz + n, px : px + n] = tile
 
+    if not wall_pts or not col_pts:
+        print(f"no drawn walls or no building colliders in {chunk_dir}: nothing to compare")
+        return
     wp = np.vstack(wall_pts)
     cp = np.vstack(col_pts)
     d, _ = cKDTree(wp).query(cp)

@@ -23,8 +23,29 @@ export interface RailTrack {
   pts: [number, number, number][];
 }
 
+/** One hero building: where its extras go (`yaw` = outward normal of the entrance wall). */
+export interface HeroRecord {
+  egid: string;
+  name: string;
+  sign?: { text: string; bg: string; fg: string; x: number; y: number; z: number; yaw: number; len: number };
+  rink?: { x: number; y: number; z: number; yaw: number; len: number; w: number };
+  flags?: { pts: [number, number, number][]; colors: string[] };
+  /** Cloth banners hanging down the entrance wall: top point of each, `h` = drop in m. */
+  banners?: { pts: [number, number, number][]; yaw: number; h: number; colors: string[] };
+  /** Swallow-tailed pennants on the highest roof points (one per tower / ridge end). */
+  towerFlag?: { pts: [number, number, number][]; colors: string[] };
+  /** Clock faces on the sides of the tower: [x, y, z, yaw, radius]. */
+  clock?: { faces: [number, number, number, number, number][] };
+  /** Gilded ornament on the very top of the roof. */
+  finial?: { x: number; y: number; z: number; kind: "cock" | "cross" | "orb" };
+  /** Named place of the map (maps.json). */
+  landmark?: { id: string; name: string; x: number; z: number };
+  /** Entrance of the hero's interior (content/interiors/<interior>.json), in front of the entrance wall. */
+  door?: { interior: string; x: number; z: number; exitX: number; exitZ: number };
+}
+
 export interface StationCanopy {
-  kind: "bahnhof_hall" | "canopy";
+  kind: "canopy";
   minX: number;
   maxX: number;
   minZ: number;
@@ -60,13 +81,29 @@ export interface WorldManifest {
     bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
     chunkSize: number;
     lakeLevel: number;
+    /** Id of the map (regions.json). */
+    id?: string;
+    /** HUD name of the lake whose surface is y = 0; null on a map without a lake. */
+    lake?: string | null;
+    /** World y of the mountain line; null on lowland maps. */
+    mountainY?: number | null;
+    /**
+     * Heightmap rule: a cell is lake iff lakeFloor < y <= 0.14. Ground below lakeFloor is dry land lower
+     * than the lake (the valley below its outlet). Left out by older builds: every y <= 0.14 is lake.
+     */
+    lakeFloor?: number | null;
     heightmap: { cols: number; rows: number; step: number; offset: number; scale: number };
   };
   chunks: ChunkMeta[];
   zytturm?: { cx: number; cz: number; baseY: number; h: number } | null;
   burgZug?: { cx: number; cz: number; baseY: number; h: number } | null;
   stOswald?: { cx: number; cz: number; baseY: number; h: number } | null;
+  /** Bounding boxes of roofs that cover rail tracks (the roofs themselves are in the chunk files). */
   stationCanopies?: StationCanopy[];
+  /** Street-facing wall of each station building: where its sign and clock hang (`yaw` = outward normal). */
+  stationFronts?: { x: number; y: number; z: number; yaw: number; len: number }[];
+  /** Buildings with hand-made extras (data_pipeline/heroes.json), drawn by layers/heroes.layer.ts. */
+  heroes?: HeroRecord[];
   roadBridges?: RoadBridge[];
   tunnelPortals?: TunnelPortal[];
   transitStops: TransitStop[];
@@ -94,7 +131,6 @@ export interface WorldManifest {
     streetlamps: [number, number, number][];
     trailSigns?: { x: number; y: number; z: number; yaw: number; mountain: boolean }[];
     alpineFences?: { x: number; y: number; z: number; yaw: number }[];
-    crosswalks?: { x: number; y: number; z: number; yaw: number }[];
   };
 }
 
@@ -103,6 +139,12 @@ export interface WorldManifest {
  */
 /** Quads per side of each chunk's rendered terrain mesh (shared by chunkManager and sampleRenderedMesh). */
 export const TERRAIN_CHUNK_SEGS = 62;
+/** Terrain quads within this distance (m) of a road underpass portal are drawn at half size. */
+export const FINE_TERRAIN_RADIUS = 44;
+
+function quadKey(gx: number, gz: number): number {
+  return (gx + 32768) * 65536 + (gz + 32768);
+}
 
 export class GlobalTerrainSampler {
   public readonly minX: number;
@@ -113,8 +155,13 @@ export class GlobalTerrainSampler {
   public readonly rows: number;
   public readonly step: number;
   public readonly lakeLevel: number;
+  /** Lake cells are above this; ground below it is dry land lower than the lake (meta.lakeFloor). */
+  public readonly lakeFloor: number;
+  /** True if the map has ground below the lake at all (else the lake tests are plain height tests). */
+  public readonly hasLowland: boolean;
 
   private readonly data: Uint16Array;
+  private readonly fineQuads = new Set<number>();
   private readonly offset: number;
   private readonly invScale: number;
 
@@ -132,6 +179,99 @@ export class GlobalTerrainSampler {
     this.invScale = 1.0 / hm.scale;
     this.lakeLevel = manifest.meta.lakeLevel;
     this.data = new Uint16Array(buffer);
+    this.lakeFloor = manifest.meta.lakeFloor ?? -Infinity;
+    let lowland = false;
+    if (Number.isFinite(this.lakeFloor)) {
+      const floorRaw = (this.lakeFloor - this.offset) * hm.scale;
+      for (let i = 0; i < this.data.length && !lowland; i++) lowland = this.data[i] <= floorRaw;
+    }
+    this.hasLowland = lowland;
+
+    // Ramps down to road underpasses are 3-4 m wide: an 8 m quad fills them by up to 2 m. The quads
+    // around every road portal are therefore drawn at half size (the full 4 m heightmap detail).
+    const q = manifest.meta.chunkSize / TERRAIN_CHUNK_SEGS;
+    for (const tp of manifest.tunnelPortals || []) {
+      if (tp.kind !== "road") continue;
+      const g0x = Math.floor((tp.x - FINE_TERRAIN_RADIUS) / q);
+      const g1x = Math.floor((tp.x + FINE_TERRAIN_RADIUS) / q);
+      const g0z = Math.floor((tp.z - FINE_TERRAIN_RADIUS) / q);
+      const g1z = Math.floor((tp.z + FINE_TERRAIN_RADIUS) / q);
+      for (let gz = g0z; gz <= g1z; gz++) {
+        for (let gx = g0x; gx <= g1x; gx++) {
+          if (Math.hypot((gx + 0.5) * q - tp.x, (gz + 0.5) * q - tp.z) <= FINE_TERRAIN_RADIUS) {
+            this.fineQuads.add(quadKey(gx, gz));
+          }
+        }
+      }
+    }
+  }
+
+  /** True when the terrain quad (global quad index: chunk index * TERRAIN_CHUNK_SEGS + quad in chunk) is drawn as 2 x 2 half quads. */
+  public isFineQuad(gx: number, gz: number): boolean {
+    return this.fineQuads.has(quadKey(gx, gz));
+  }
+
+  public get hasFineQuads(): boolean {
+    return this.fineQuads.size > 0;
+  }
+
+  private vertexH(x: number, z: number): number {
+    return this.isLakeAt(x, z) ? -1.8 : this.sample(x, z);
+  }
+
+  /**
+   * Is this point lake? `limit` is the highest ground that still counts (0.14 = what the terrain mesh
+   * sinks under the water; callers that want some shore margin pass more).
+   * On a map with ground below the lake (a river valley past the outlet) a low height alone does not
+   * say so: the point must be above `lakeFloor`, and one of the four heightmap cells around it must be
+   * a lake cell itself (the slope between dry low ground and dry higher ground passes through the band).
+   */
+  /**
+   * Height to stand at: the ground, but never lower than `min` (the lake surface plus some margin),
+   * except on dry land that itself lies below the lake.
+   */
+  public standY(x: number, z: number, min: number): number {
+    const h = this.sample(x, z);
+    if (h >= min) return h;
+    return this.hasLowland && !this.isLakeAt(x, z, min) ? h : min;
+  }
+
+  public isLakeAt(x: number, z: number, limit = 0.14): boolean {
+    const h = this.sample(x, z);
+    if (h > limit) return false;
+    if (!this.hasLowland) return true;
+    if (h <= this.lakeFloor) return false;
+    const c0 = Math.max(0, Math.min(this.cols - 2, Math.floor((x - this.minX) / this.step)));
+    const r0 = Math.max(0, Math.min(this.rows - 2, Math.floor((z - this.minZ) / this.step)));
+    for (let k = 0; k < 4; k++) {
+      const hc = this.data[(r0 + (k >> 1)) * this.cols + c0 + (k & 1)] * this.invScale + this.offset;
+      if (hc > this.lakeFloor && hc <= 0.14) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Height of a drawn terrain vertex on the half-quad lattice (hx, hz = 2 * global quad index + 0/1).
+   * Odd points exist only inside fine quads. A midpoint on an edge shared with a coarse quad (or on a
+   * chunk border) lies on that straight edge, so the two resolutions meet without cracks.
+   */
+  public meshVertexHeight(hx: number, hz: number, chunkSize: number): number {
+    const half = chunkSize / TERRAIN_CHUNK_SEGS / 2;
+    const x = hx * half;
+    const z = hz * half;
+    const oddX = (hx & 1) === 1;
+    const oddZ = (hz & 1) === 1;
+    if (oddX === oddZ) return this.vertexH(x, z); // lattice corner or centre of a fine quad
+    if (oddX) {
+      const gx = (hx - 1) / 2;
+      const gz = hz / 2;
+      if (gz % TERRAIN_CHUNK_SEGS !== 0 && this.isFineQuad(gx, gz - 1) && this.isFineQuad(gx, gz)) return this.vertexH(x, z);
+      return (this.vertexH(x - half, z) + this.vertexH(x + half, z)) * 0.5;
+    }
+    const gx = hx / 2;
+    const gz = (hz - 1) / 2;
+    if (gx % TERRAIN_CHUNK_SEGS !== 0 && this.isFineQuad(gx - 1, gz) && this.isFineQuad(gx, gz)) return this.vertexH(x, z);
+    return (this.vertexH(x, z - half) + this.vertexH(x, z + half)) * 0.5;
   }
 
   private at(c: number, r: number): number {
@@ -174,10 +314,23 @@ export class GlobalTerrainSampler {
     const v = lz / q - iz;
     const x0 = cx * chunkSize + ix * q;
     const z0 = cz * chunkSize + iz * q;
-    const vh = (px: number, pz: number) => {
-      const h = this.sample(px, pz);
-      return h <= 0.14 ? -1.8 : h;
-    };
+    const gx = cx * TERRAIN_CHUNK_SEGS + ix;
+    const gz = cz * TERRAIN_CHUNK_SEGS + iz;
+    if (this.isFineQuad(gx, gz)) {
+      const sx = u >= 0.5 ? 1 : 0;
+      const sz = v >= 0.5 ? 1 : 0;
+      const fu = u * 2 - sx;
+      const fv = v * 2 - sz;
+      const hx = gx * 2 + sx;
+      const hz = gz * 2 + sz;
+      const fa = this.meshVertexHeight(hx, hz, chunkSize);
+      const fb = this.meshVertexHeight(hx, hz + 1, chunkSize);
+      const fd = this.meshVertexHeight(hx + 1, hz, chunkSize);
+      if (fu + fv <= 1) return fa + (fd - fa) * fu + (fb - fa) * fv;
+      const fc = this.meshVertexHeight(hx + 1, hz + 1, chunkSize);
+      return fc + (fb - fc) * (1 - fu) + (fd - fc) * (1 - fv);
+    }
+    const vh = (px: number, pz: number) => (this.isLakeAt(px, pz) ? -1.8 : this.sample(px, pz));
     // PlaneGeometry splits each quad along the (x0, z0+q)–(x0+q, z0) diagonal.
     const a = vh(x0, z0);
     const b = vh(x0, z0 + q);
@@ -188,28 +341,28 @@ export class GlobalTerrainSampler {
   }
 
   public findNearbyWater(x: number, z: number, maxRadius = 36): [number, number] | null {
-    if (this.sample(x, z) <= 0.22) return [x, z];
+    if (this.isLakeAt(x, z, 0.22)) return [x, z];
     for (let r = 6; r <= maxRadius; r += 6) {
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
         const wx = x + Math.cos(a) * r;
         const wz = z + Math.sin(a) * r;
         if (wx < this.minX + 10 || wx > this.maxX - 10 || wz < this.minZ + 10 || wz > this.maxZ - 10) continue;
-        if (this.sample(wx, wz) <= 0.16) return [wx, wz];
+        if (this.isLakeAt(wx, wz, 0.16)) return [wx, wz];
       }
     }
     return null;
   }
 
   public findNearbyShore(x: number, z: number, maxRadius = 60): [number, number] | null {
-    if (this.sample(x, z) >= 0.45) return [x, z];
+    if (!this.isLakeAt(x, z, 0.45)) return [x, z];
     for (let r = 6; r <= maxRadius; r += 6) {
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
         const lx = x + Math.cos(a) * r;
         const lz = z + Math.sin(a) * r;
         if (lx < this.minX + 15 || lx > this.maxX - 15 || lz < this.minZ + 15 || lz > this.maxZ - 15) continue;
-        if (this.sample(lx, lz) >= 0.45) return [lx, lz];
+        if (!this.isLakeAt(lx, lz, 0.45)) return [lx, lz];
       }
     }
     return null;

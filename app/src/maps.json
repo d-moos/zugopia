@@ -1,0 +1,802 @@
+{
+ "_doc": "Written by data_pipeline/write_maps_index.py from regions.json, heroes.json and each map's manifest. Do not edit.",
+ "maps": [
+  {
+   "id": "zug",
+   "label": "Zug",
+   "title": "Zug, Baar & Steinhausen",
+   "dir": "zugbaar",
+   "bounds": {
+    "minX": -4500.0,
+    "maxX": 4500.0,
+    "minZ": -7000.0,
+    "maxZ": 5500.0
+   },
+   "spawn": [
+    -496.0,
+    -592.0
+   ],
+   "lake": "Lake Zug",
+   "mountainY": 105.0,
+   "story": true,
+   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug",
+   "landmarks": [
+    {
+     "id": "seepromenade",
+     "name": "Landsgemeindeplatz & Seepromenade",
+     "short": "Seepromenade",
+     "blurb": "Lakefront square with wooden piers and the MS Zug steamer.",
+     "x": -485,
+     "z": -580,
+     "travel": {
+      "x": -496,
+      "z": -592
+     },
+     "kind": "lake"
+    },
+    {
+     "id": "zytturm",
+     "name": "Zug Altstadt & Zytturm",
+     "short": "Zytturm",
+     "blurb": "The old town clocktower at Kolinplatz.",
+     "x": -380,
+     "z": -465,
+     "travel": {
+      "x": -392,
+      "z": -447
+     },
+     "kind": "town",
+     "aliases": [
+      "Altstadt"
+     ]
+    },
+    {
+     "id": "burg",
+     "name": "Burg Zug & St. Oswald",
+     "short": "Burg Zug",
+     "blurb": "Half-timbered keep inside its ring wall, next to St. Oswald.",
+     "x": -270,
+     "z": -360,
+     "travel": {
+      "x": -271,
+      "z": -342
+     },
+     "kind": "castle",
+     "aliases": [
+      "Burg Zug"
+     ]
+    },
+    {
+     "id": "zug_bhf",
+     "name": "Zug Bahnhof & Metalli",
+     "short": "Bahnhof",
+     "blurb": "Glass-and-steel station hall where trains and buses meet.",
+     "x": -358,
+     "z": -1310,
+     "travel": {
+      "x": -354,
+      "z": -1324
+     },
+     "kind": "station"
+    },
+    {
+     "id": "herti",
+     "name": "Herti & Schutzengel",
+     "short": "Herti",
+     "blurb": "Quiet western quarter between the tracks and the lake.",
+     "x": -990,
+     "z": -1303,
+     "kind": "town",
+     "aliases": [
+      "Herti"
+     ]
+    },
+    {
+     "id": "guthirt",
+     "name": "Guthirt & Neustadt",
+     "short": "Guthirt",
+     "blurb": "The newer town north-east of the station.",
+     "x": -160,
+     "z": -1580,
+     "kind": "town",
+     "aliases": [
+      "Guthirt"
+     ]
+    },
+    {
+     "id": "oberwil",
+     "name": "Oberwil bei Zug (See)",
+     "short": "Oberwil",
+     "blurb": "Lakeside village south of the city.",
+     "x": -987,
+     "z": 1445,
+     "kind": "lake",
+     "aliases": [
+      "Oberwil b. Zug",
+      "Oberwil"
+     ]
+    },
+    {
+     "id": "schoenegg",
+     "name": "Schönegg (Zugerbergbahn)",
+     "short": "Schönegg",
+     "blurb": "Lower station of the Zugerberg funicular.",
+     "x": 101,
+     "z": 1176,
+     "travel": {
+      "x": 88,
+      "z": 1184
+     },
+     "kind": "station",
+     "aliases": [
+      "Schönegg"
+     ]
+    },
+    {
+     "id": "zugerberg",
+     "name": "Zugerberg Summit & Hochwacht",
+     "short": "Zugerberg",
+     "blurb": "The summit, 1,038 m, with alpine trails and wide views.",
+     "x": 1025,
+     "z": 1945,
+     "travel": {
+      "x": 1008,
+      "z": 1938
+     },
+     "kind": "mountain",
+     "aliases": [
+      "Zugerberg"
+     ]
+    },
+    {
+     "id": "baar_dorf",
+     "name": "Baar Dorf & St. Martin",
+     "short": "Baar",
+     "kind": "town",
+     "aliases": [
+      "Baar"
+     ],
+     "blurb": "The centre of Baar around its parish church, a Romanesque tower under a baroque onion dome.",
+     "x": 137.8,
+     "z": -3484.2,
+     "travel": {
+      "x": 150.1,
+      "z": -3507.9
+     }
+    },
+    {
+     "id": "hoellgrotten",
+     "name": "Höllgrotten",
+     "short": "Höllgrotten",
+     "kind": "mountain",
+     "aliases": [
+      "Höllgrotten",
+      "Höll"
+     ],
+     "blurb": "Dripstone caves in the wooded Lorze gorge, found in 1863 while quarrying tufa.",
+     "x": 2934.8,
+     "z": -3089.8,
+     "travel": {
+      "x": 2924.6,
+      "z": -3084.2
+     }
+    },
+    {
+     "id": "allenwinden",
+     "name": "Allenwinden",
+     "short": "Allenwinden",
+     "kind": "town",
+     "blurb": "Village of Baar on the terrace above the Lorze gorge.",
+     "x": 2793.6,
+     "z": -282.6,
+     "travel": {
+      "x": 2797.7,
+      "z": -292.9
+     }
+    },
+    {
+     "id": "steinhausen_dorf",
+     "name": "Steinhausen Dorf & St. Matthias",
+     "short": "Steinhausen",
+     "kind": "town",
+     "aliases": [
+      "Steinhausen"
+     ],
+     "blurb": "The village centre of Steinhausen around the parish church of St. Matthias.",
+     "x": -2700.9,
+     "z": -3751.0,
+     "travel": {
+      "x": -2722.9,
+      "z": -3747.0
+     }
+    },
+    {
+     "id": "st_andreas",
+     "name": "Schloss St. Andreas",
+     "short": "St. Andreas",
+     "kind": "castle",
+     "aliases": [
+      "St. Andreas"
+     ],
+     "blurb": "Castle on its wooded hill by the lake at Cham.",
+     "x": -4107.0,
+     "z": -1818.1,
+     "travel": {
+      "x": -4125.2,
+      "z": -1819.6
+     }
+    },
+    {
+     "id": "gubel",
+     "name": "Kloster Gubel",
+     "short": "Gubel",
+     "kind": "mountain",
+     "aliases": [
+      "Gubel"
+     ],
+     "blurb": "Convent on the Gubel hill above Menzingen, where the battle of 1531 was fought.",
+     "x": 4044.3,
+     "z": -33.3,
+     "travel": {
+      "x": 4042.3,
+      "z": -21.6
+     }
+    },
+    {
+     "id": "neuheim",
+     "name": "Neuheim",
+     "short": "Neuheim",
+     "kind": "town",
+     "blurb": "Village on the moraine hills above the Lorze and the Sihl.",
+     "x": 4144.6,
+     "z": -4908.3,
+     "travel": {
+      "x": 4146.0,
+      "z": -4895.6
+     }
+    },
+    {
+     "id": "risch",
+     "name": "Risch",
+     "short": "Risch",
+     "kind": "town",
+     "blurb": "Lakeside village on the west shore with the parish church of St. Verena.",
+     "x": -4000.8,
+     "z": 3156.5,
+     "travel": {
+      "x": -4007.9,
+      "z": 3146.0
+     }
+    },
+    {
+     "id": "train_knonau",
+     "name": "Knonau Bahnhof",
+     "short": "Knonau",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -4126.0,
+     "z": -6453.5,
+     "travel": {
+      "x": -4126.0,
+      "z": -6453.5
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_cham_alpenblick",
+     "name": "Cham Alpenblick Bahnhof",
+     "short": "Cham Alpenblick",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -3696.7,
+     "z": -2236.2,
+     "travel": {
+      "x": -3696.7,
+      "z": -2236.2
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_steinhausen_rigiblick",
+     "name": "Steinhausen Rigiblick Bahnhof",
+     "short": "Steinhausen Rigiblick",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -3105.8,
+     "z": -2865.7,
+     "travel": {
+      "x": -3105.8,
+      "z": -2865.7
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_steinhausen",
+     "name": "Steinhausen Bahnhof",
+     "short": "Steinhausen",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -3205.0,
+     "z": -3592.0,
+     "travel": {
+      "x": -3205.0,
+      "z": -3592.0
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_zug_chollermüli",
+     "name": "Zug Chollermüli Bahnhof",
+     "short": "Zug Chollermüli",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -2627.1,
+     "z": -2026.1,
+     "travel": {
+      "x": -2627.1,
+      "z": -2026.1
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_zug_oberwil",
+     "name": "Zug Oberwil Bahnhof",
+     "short": "Zug Oberwil",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -747.0,
+     "z": 1589.0,
+     "travel": {
+      "x": -747.0,
+      "z": 1589.0
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_zug_fridbach",
+     "name": "Zug Fridbach Bahnhof",
+     "short": "Zug Fridbach",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -582.0,
+     "z": 598.0,
+     "travel": {
+      "x": -582.0,
+      "z": 598.0
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_zug_postplatz",
+     "name": "Zug Postplatz Bahnhof",
+     "short": "Zug Postplatz",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -247.0,
+     "z": -707.0,
+     "travel": {
+      "x": -247.0,
+      "z": -707.0
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_zug_casino",
+     "name": "Zug Casino Bahnhof",
+     "short": "Zug Casino",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -353.7,
+     "z": -52.7,
+     "travel": {
+      "x": -353.7,
+      "z": -52.7
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_baar_neufeld",
+     "name": "Baar Neufeld Bahnhof",
+     "short": "Baar Neufeld",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -221.6,
+     "z": -2975.1,
+     "travel": {
+      "x": -221.6,
+      "z": -2975.1
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_baar_lindenpark",
+     "name": "Baar Lindenpark Bahnhof",
+     "short": "Baar Lindenpark",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -273.4,
+     "z": -2312.4,
+     "travel": {
+      "x": -273.4,
+      "z": -2312.4
+     },
+     "kind": "station"
+    },
+    {
+     "id": "train_baar",
+     "name": "Baar Bahnhof",
+     "short": "Baar",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": 154.9,
+     "z": -3733.1,
+     "travel": {
+      "x": 154.9,
+      "z": -3733.1
+     },
+     "kind": "station"
+    },
+    {
+     "id": "ship_zug_bahnhofsteg_see",
+     "name": "Zug Bahnhofsteg (See)",
+     "short": "Zug Bahnhofsteg (See)",
+     "blurb": "Ship landing (SGZ).",
+     "x": -523.0,
+     "z": -906.0,
+     "travel": {
+      "x": -523.0,
+      "z": -906.0
+     },
+     "kind": "lake"
+    }
+   ],
+   "mapMpp": 5.0,
+   "homeMuni": "Zug",
+   "pavilion": [
+    -444,
+    -598
+   ],
+   "ambience": {
+    "quay": {
+     "x": [
+      -1280,
+      -250
+     ],
+     "z": [
+      -1600,
+      1550
+     ]
+    },
+    "harborShip": [
+     [
+      -522,
+      -600
+     ],
+     [
+      -512,
+      -580
+     ],
+     [
+      -504,
+      -564
+     ]
+    ],
+    "smoke": [
+     [
+      -420,
+      16,
+      -515
+     ],
+     [
+      -392,
+      18,
+      -435
+     ],
+     [
+      -355,
+      17,
+      -485
+     ],
+     [
+      -440,
+      14,
+      -405
+     ],
+     [
+      -320,
+      20,
+      -380
+     ],
+     [
+      -370,
+      15,
+      -560
+     ]
+    ],
+    "birds": [
+     {
+      "cx": -520,
+      "cz": -580,
+      "r": 95,
+      "alt": 46,
+      "speed": 0.34
+     },
+     {
+      "cx": -410,
+      "cz": -460,
+      "r": 78,
+      "alt": 58,
+      "speed": -0.28
+     },
+     {
+      "cx": -560,
+      "cz": -740,
+      "r": 110,
+      "alt": 42,
+      "speed": 0.26
+     },
+     {
+      "cx": -480,
+      "cz": -340,
+      "r": 85,
+      "alt": 52,
+      "speed": 0.31
+     },
+     {
+      "cx": -640,
+      "cz": -900,
+      "r": 120,
+      "alt": 48,
+      "speed": -0.24
+     },
+     {
+      "cx": 1020,
+      "cz": 1940,
+      "r": 95,
+      "alt": 575,
+      "speed": 0.28
+     },
+     {
+      "cx": -380,
+      "cz": -1300,
+      "r": 95,
+      "alt": 62,
+      "speed": 0.3
+     }
+    ],
+    "swans": [
+     {
+      "cx": -535,
+      "cz": -605,
+      "r": 14,
+      "speed": 0.22
+     },
+     {
+      "cx": -555,
+      "cz": -570,
+      "r": 18,
+      "speed": -0.18
+     },
+     {
+      "cx": -575,
+      "cz": -880,
+      "r": 16,
+      "speed": 0.2
+     },
+     {
+      "cx": -545,
+      "cz": -440,
+      "r": 15,
+      "speed": -0.21
+     }
+    ]
+   }
+  },
+  {
+   "id": "seengen",
+   "label": "Seengen",
+   "title": "Seengen & Hallwilersee",
+   "dir": "seengen",
+   "bounds": {
+    "minX": -1500.0,
+    "maxX": 2000.0,
+    "minZ": -2000.0,
+    "maxZ": 2000.0
+   },
+   "spawn": [
+    -391.1,
+    -653.9
+   ],
+   "lake": "Hallwilersee",
+   "mountainY": null,
+   "story": false,
+   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau",
+   "landmarks": [
+    {
+     "id": "hallwyl",
+     "name": "Schloss Hallwyl",
+     "short": "Schloss Hallwyl",
+     "kind": "castle",
+     "blurb": "Moated castle on two islands in the Aabach, seat of the lords of Hallwyl since the 12th century.",
+     "x": -405.3,
+     "z": -637.2,
+     "travel": {
+      "x": -391.1,
+      "z": -653.9
+     }
+    },
+    {
+     "id": "seengen_dorf",
+     "name": "Seengen Dorf & Kirche",
+     "short": "Seengen",
+     "kind": "town",
+     "aliases": [
+      "Seengen"
+     ],
+     "blurb": "The village around its bright classicist church of 1821.",
+     "x": 288.8,
+     "z": -992.1,
+     "travel": {
+      "x": 295.1,
+      "z": -976.4
+     }
+    },
+    {
+     "id": "brestenberg",
+     "name": "Schloss Brestenberg",
+     "short": "Brestenberg",
+     "kind": "castle",
+     "aliases": [
+      "Brestenberg"
+     ],
+     "blurb": "Baroque manor of 1625 among the vineyards above the lake.",
+     "x": 704.2,
+     "z": -289.0,
+     "travel": {
+      "x": 716.9,
+      "z": -292.4
+     }
+    },
+    {
+     "id": "train_boniswil",
+     "name": "Boniswil Bahnhof",
+     "short": "Boniswil",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -1110.5,
+     "z": 256.2,
+     "travel": {
+      "x": -1110.5,
+      "z": 256.2
+     },
+     "kind": "station"
+    },
+    {
+     "id": "ship_boniswil_see",
+     "name": "Boniswil (See)",
+     "short": "Boniswil (See)",
+     "blurb": "Ship landing (SGH).",
+     "x": -10.8,
+     "z": 1424.8,
+     "travel": {
+      "x": -10.8,
+      "z": 1424.8
+     },
+     "kind": "lake"
+    },
+    {
+     "id": "ship_seengen_see",
+     "name": "Seengen (See)",
+     "short": "Seengen (See)",
+     "blurb": "Ship landing (SGH).",
+     "x": 264.0,
+     "z": -206.0,
+     "travel": {
+      "x": 264.0,
+      "z": -206.0
+     },
+     "kind": "lake"
+    }
+   ],
+   "spawnYaw": 2.44
+  },
+  {
+   "id": "lenzburg",
+   "label": "Lenzburg",
+   "title": "Lenzburg & Staufberg",
+   "dir": "lenzburg",
+   "bounds": {
+    "minX": -2000.0,
+    "maxX": 1500.0,
+    "minZ": -1500.0,
+    "maxZ": 1500.0
+   },
+   "spawn": [
+    4.4,
+    -268.0
+   ],
+   "lake": null,
+   "mountainY": null,
+   "story": false,
+   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau",
+   "landmarks": [
+    {
+     "id": "schloss_lenzburg",
+     "name": "Schloss Lenzburg",
+     "short": "Schloss",
+     "kind": "castle",
+     "aliases": [
+      "Schloss Lenzburg",
+      "Schlossberg"
+     ],
+     "blurb": "Hilltop castle of the counts of Lenzburg, begun in the 11th century.",
+     "x": 382.5,
+     "z": -238.2,
+     "travel": {
+      "x": 387.4,
+      "z": -224.5
+     }
+    },
+    {
+     "id": "altstadt",
+     "name": "Lenzburg Altstadt & Stadtkirche",
+     "short": "Altstadt",
+     "kind": "town",
+     "aliases": [
+      "Altstadt"
+     ],
+     "blurb": "The small walled old town below the castle hill, with its church tower.",
+     "x": -90.8,
+     "z": -345.2,
+     "travel": {
+      "x": -114.4,
+      "z": -349.8
+     }
+    },
+    {
+     "id": "rathaus",
+     "name": "Rathausgasse & Rathaus",
+     "short": "Rathaus",
+     "kind": "town",
+     "blurb": "The baroque town hall on the main street of the old town.",
+     "x": -6.6,
+     "z": -256.7,
+     "travel": {
+      "x": 4.4,
+      "z": -268.0
+     }
+    },
+    {
+     "id": "staufberg",
+     "name": "Staufberg & Bergkirche",
+     "short": "Staufberg",
+     "kind": "mountain",
+     "aliases": [
+      "Staufberg"
+     ],
+     "blurb": "Pilgrimage church on its vineyard hill, known for its 15th-century stained glass.",
+     "x": -1320.3,
+     "z": 494.4,
+     "travel": {
+      "x": -1341.2,
+      "z": 502.4
+     }
+    },
+    {
+     "id": "jva",
+     "name": "JVA Lenzburg (Fünfstern)",
+     "short": "Fünfstern",
+     "kind": "town",
+     "blurb": "The star-shaped prison of 1864: five wings around a central hall.",
+     "x": -177.0,
+     "z": 668.2,
+     "travel": {
+      "x": -164.9,
+      "z": 683.5
+     }
+    },
+    {
+     "id": "train_lenzburg",
+     "name": "Lenzburg Bahnhof",
+     "short": "Lenzburg",
+     "blurb": "Railway station (SBB CFF FFS).",
+     "x": -763.9,
+     "z": -713.5,
+     "travel": {
+      "x": -763.9,
+      "z": -713.5
+     },
+     "kind": "station"
+    }
+   ],
+   "spawnYaw": 2.37
+  }
+ ]
+}

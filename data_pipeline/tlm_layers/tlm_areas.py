@@ -1,8 +1,9 @@
 """
-swissTLM3D land-use and leisure areas -> app/public/data/v4/tlm/areas.json
+swissTLM3D land-use and leisure areas -> app/public/data/<map>/tlm/areas.json
 
-Reads raw/tlm3d_nutzungsareal_zug_v4.json and raw/tlm3d_freizeitareal_zug_v4.json
-(fetch with fetch_v4_tlm_layer.py TLM_AREALE/swissTLM3D_TLM_NUTZUNGSAREAL / _FREIZEITAREAL).
+Reads the map's tlm3d_nutzungsareal and tlm3d_freizeitareal caches (region.tlm_file; Zug:
+raw/tlm3d_nutzungsareal_zug_v4.json, fetch with fetch_v4_tlm_layer.py
+TLM_AREALE/swissTLM3D_TLM_NUTZUNGSAREAL / _FREIZEITAREAL). A missing cache counts as no areas.
 
 Ground detail per OBJEKTART (positions only; heights are sampled at runtime):
   Obstanlage            rows of small fruit trees           -> fruitTrees [x, z, scale, tint]
@@ -13,7 +14,7 @@ Ground detail per OBJEKTART (positions only; heights are sampled at runtime):
   Schwimmbadareal       raft, diving platform, cabins        -> rafts, divers [x, z, yaw], cabins [x, z, yaw, n]
 Other kinds (schools, hospitals, historic sites, zoo areas, ...) get nothing: their names are the names session's.
 
-Run:  python data_pipeline\\tlm_layers\\tlm_areas.py
+Run:  python data_pipeline\\tlm_layers\\tlm_areas.py [--region <id>]
 """
 import random
 
@@ -279,6 +280,8 @@ def main():
             st = stats.setdefault(kind, {"areas": 0, "drawn": 0, "skipped": 0})
             st["areas"] += 1
             p = poly.intersection(WORLD)
+            if p.area < 1e-6:  # only touches the world edge: nothing to draw on
+                continue
             if kind == "Obstanlage":
                 orchard(w, p, rng, out, st)
             elif kind == "Reben":

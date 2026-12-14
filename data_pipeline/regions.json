@@ -1,0 +1,574 @@
+{
+  "_doc": [
+    "One entry per map. Every pipeline script reads its world box from here through region.py",
+    "(pick the map with --region <id> or ZUGOPIA_REGION=<id>; default zug).",
+    "  bounds   LV95 metres [E_MIN, E_MAX, N_MIN, N_MAX], multiples of 500 (the chunk size)",
+    "  origin   LV95 [E, N] of local (0, 0), a multiple of 500",
+    "  raw      folder under data_pipeline/raw holding this map's cached open data ('' = raw itself)",
+    "  tag      suffix of the per-map cache files (tlm3d_<layer><tag>.json, gwr<tag>.json, av<tag>/)",
+    "  out      folder under app/public/data the game loads the map from",
+    "  lake     the lake whose surface is y = 0: name = swissTLM3D NAME of the water body, label = HUD name,",
+    "           bathy = swissBATHY3D item (optional). Omit for a map without a lake: y = 0 is then put below",
+    "           the lowest ground and the game draws no lake, boat or ship.",
+    "  datum    height a.s.l. of y = 0 when it must be fixed (else the build measures it and the bakes",
+    "           read it from the manifest)",
+    "  spawn    where a new game starts: a hero's EGID (the pipeline puts the player in front of it) or",
+    "           local [x, z]",
+    "  landmarks  hand-written HUD landmarks (local x / z); heroes with a 'landmark' entry in heroes.json",
+    "           are added by write_maps_index.py",
+    "  hidden   true: still buildable, but not in the app's map list",
+    "  heroesOf  id of the map whose heroes.json entries this map draws (default: its own id)",
+    "  stopLandmarks  true: stations and ship landings become landmarks too (the default on a map without",
+    "           hand-written landmarks)",
+    "  story    true if the RPG content (content/: NPCs, quests, interiors) belongs to this map",
+    "Optional, hand-made for one map (all in local metres unless said otherwise):",
+    "  mountainY       y of the mountain line: above it meadows are sub-alpine (spruce groups, timber chalets,",
+    "                  gravel trails, split-rail fences, alpine gravel on the ground)",
+    "  oldTownBox      [x0, x1, z0, z1] of the historic core; without it the core is found from the building",
+    "                  register (a dense cluster of pre-1919 buildings)",
+    "  shipRoute       [[x, z], ...] passenger ship waypoints; without it the route is worked out between the",
+    "                  map's ship stops",
+    "  handTrees       [[x, z, crown], ...] spruces framing a landmark;  handTrailSigns  [[x, z, yaw], ...]",
+    "  homeMuni        municipality whose name the HUD leaves to the landmarks (the map's own town)",
+    "  pavilion        [x, z] of the hand-built lakeside pavilion",
+    "  ambience        hand-placed living details (heroZone.ts): quay = box scanned for the stone lake wall,",
+    "                  harborShip = [[x, z], ...] short run of a second steamer off the quay,",
+    "                  smoke [[x, height above ground, z]], birds / swans = circling orbits. Without it the",
+    "                  game circles birds over the map's landmarks, puts swans at its ship stops and builds no quay",
+    "  monuments       buildings with a hand-built model in the game (chunkManager.ts): found by EGID or by a",
+    "                  building taller than minH within r of LV95 e / n; 'replace' leaves the surveyed building",
+    "                  out and gives it the collider boxes [dx0, dz0, dx1, dz1] around its centre"
+  ],
+  "regions": {
+    "zug_v4": {
+      "label": "Zug (2025)",
+      "title": "City of Zug & Zugerberg (the first 3 x 4.5 km map)",
+      "hidden": true,
+      "heroesOf": "zug",
+      "bounds": [2680500, 2683500, 1221500, 1226000],
+      "origin": [2682000, 1224000],
+      "raw": "",
+      "tag": "_zug_v4",
+      "out": "v4",
+      "lake": { "name": "Zugersee", "label": "Lake Zug", "bathy": "zugersee", "bathyBox": [2679000, 2682000, 1221300, 1226200] },
+      "datum": 413.72,
+      "mountainY": 105,
+      "spawn": [-496, -592],
+      "story": true,
+      "homeMuni": "Zug",
+      "pavilion": [-444, -598],
+      "ambience": {
+        "quay": { "x": [-1280, -250], "z": [-1600, 1550] },
+        "harborShip": [[-522, -600], [-512, -580], [-504, -564]],
+        "smoke": [[-420, 16, -515], [-392, 18, -435], [-355, 17, -485], [-440, 14, -405], [-320, 20, -380], [-370, 15, -560]],
+        "birds": [
+          { "cx": -520, "cz": -580, "r": 95, "alt": 46, "speed": 0.34 },
+          { "cx": -410, "cz": -460, "r": 78, "alt": 58, "speed": -0.28 },
+          { "cx": -560, "cz": -740, "r": 110, "alt": 42, "speed": 0.26 },
+          { "cx": -480, "cz": -340, "r": 85, "alt": 52, "speed": 0.31 },
+          { "cx": -640, "cz": -900, "r": 120, "alt": 48, "speed": -0.24 },
+          { "cx": 1020, "cz": 1940, "r": 95, "alt": 575, "speed": 0.28 },
+          { "cx": -380, "cz": -1300, "r": 95, "alt": 62, "speed": 0.3 }
+        ],
+        "swans": [
+          { "cx": -535, "cz": -605, "r": 14, "speed": 0.22 },
+          { "cx": -555, "cz": -570, "r": 18, "speed": -0.18 },
+          { "cx": -575, "cz": -880, "r": 16, "speed": 0.2 },
+          { "cx": -545, "cz": -440, "r": 15, "speed": -0.21 }
+        ]
+      },
+      "oldTownBox": [-510, -220, -620, -280],
+      "shipRoute": [[-595, -960], [-568, -906], [-562, -760], [-548, -638], [-552, -585], [-585, -450], [-660, -180], [-790, 320], [-930, 880], [-1045, 1445]],
+      "handTrees": [[986, 1948, 8.8], [980, 1941, 7.4], [984, 1932, 9.5], [992, 1916, 8.2], [985, 1910, 7.0], [72, 1198, 8.5], [66, 1191, 7.2]],
+      "handTrailSigns": [[1003.5, 1933.0, 0.45], [1016.0, 1918.0, -0.8], [94.5, 1188.5, 0.65]],
+      "monuments": {
+        "zytturm": { "e": 2681620.0, "n": 1224465.0, "r": 18.0, "minH": 25.0, "replace": true, "collider": [[-4.1, -4.1, 4.1, 4.1]] },
+        "burgZug": { "egid": "322322", "e": 2681742.6, "n": 1224357.9, "r": 12.0, "minH": 20.0, "replace": true, "collider": [[-6.8, -6.1, 6.8, 6.1], [4.5, -4.4, 12.7, 6.0]] },
+        "stOswald": { "egid": "191781397", "e": 2681681.6, "n": 1224366.0, "r": 18.0, "minH": 45.0 }
+      },
+      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug",
+      "landmarks": [
+        { "id": "seepromenade", "name": "Landsgemeindeplatz & Seepromenade", "short": "Seepromenade", "blurb": "Lakefront square with wooden piers and the MS Zug steamer.", "x": -485, "z": -580, "travel": { "x": -496, "z": -592 }, "kind": "lake" },
+        { "id": "zytturm", "name": "Zug Altstadt & Zytturm", "short": "Zytturm", "blurb": "The old town clocktower at Kolinplatz.", "x": -380, "z": -465, "travel": { "x": -392, "z": -447 }, "kind": "town", "aliases": ["Altstadt"] },
+        { "id": "burg", "name": "Burg Zug & St. Oswald", "short": "Burg Zug", "blurb": "Half-timbered keep inside its ring wall, next to St. Oswald.", "x": -270, "z": -360, "travel": { "x": -271, "z": -342 }, "kind": "castle", "aliases": ["Burg Zug"] },
+        { "id": "zug_bhf", "name": "Zug Bahnhof & Metalli", "short": "Bahnhof", "blurb": "Glass-and-steel station hall where trains and buses meet.", "x": -358, "z": -1310, "travel": { "x": -354, "z": -1324 }, "kind": "station" },
+        { "id": "herti", "name": "Herti & Schutzengel", "short": "Herti", "blurb": "Quiet western quarter between the tracks and the lake.", "x": -990, "z": -1303, "kind": "town", "aliases": ["Herti"] },
+        { "id": "guthirt", "name": "Guthirt & Neustadt", "short": "Guthirt", "blurb": "The newer town north-east of the station.", "x": -160, "z": -1580, "kind": "town", "aliases": ["Guthirt"] },
+        { "id": "oberwil", "name": "Oberwil bei Zug (See)", "short": "Oberwil", "blurb": "Lakeside village south of the city.", "x": -987, "z": 1445, "kind": "lake", "aliases": ["Oberwil b. Zug", "Oberwil"] },
+        { "id": "schoenegg", "name": "Schönegg (Zugerbergbahn)", "short": "Schönegg", "blurb": "Lower station of the Zugerberg funicular.", "x": 101, "z": 1176, "travel": { "x": 88, "z": 1184 }, "kind": "station", "aliases": ["Schönegg"] },
+        { "id": "zugerberg", "name": "Zugerberg Summit & Hochwacht", "short": "Zugerberg", "blurb": "The summit, 1,038 m, with alpine trails and wide views.", "x": 1025, "z": 1945, "travel": { "x": 1008, "z": 1938 }, "kind": "mountain", "aliases": ["Zugerberg"] }
+      ]
+    },
+    "seengen": {
+      "label": "Seengen",
+      "title": "Seengen & Hallwilersee",
+      "bounds": [2656000, 2659500, 1239000, 1243000],
+      "origin": [2657500, 1241000],
+      "raw": "seengen",
+      "tag": "",
+      "out": "seengen",
+      "lake": { "name": "Hallwilersee", "label": "Hallwilersee", "bathy": "hallwilersee" },
+      "spawn": "190140971",
+      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau"
+    },
+    "lenzburg": {
+      "label": "Lenzburg",
+      "title": "Lenzburg & Staufberg",
+      "bounds": [2654000, 2657500, 1247000, 1250000],
+      "origin": [2656000, 1248500],
+      "raw": "lenzburg",
+      "tag": "",
+      "out": "lenzburg",
+      "spawn": "590657",
+      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau"
+    },
+    "zug": {
+      "label": "Zug",
+      "title": "Zug, Baar & Steinhausen",
+      "stopLandmarks": true,
+      "bounds": [
+        2677500,
+        2686500,
+        1218500,
+        1231000
+      ],
+      "origin": [
+        2682000,
+        1224000
+      ],
+      "raw": "zugbaar",
+      "tag": "",
+      "out": "zugbaar",
+      "lake": {
+        "name": "Zugersee",
+        "label": "Lake Zug",
+        "bathy": "zugersee"
+      },
+      "datum": 413.72,
+      "mountainY": 105,
+      "spawn": [
+        -496,
+        -592
+      ],
+      "story": true,
+      "homeMuni": "Zug",
+      "pavilion": [
+        -444,
+        -598
+      ],
+      "ambience": {
+        "quay": {
+          "x": [
+            -1280,
+            -250
+          ],
+          "z": [
+            -1600,
+            1550
+          ]
+        },
+        "harborShip": [
+          [
+            -522,
+            -600
+          ],
+          [
+            -512,
+            -580
+          ],
+          [
+            -504,
+            -564
+          ]
+        ],
+        "smoke": [
+          [
+            -420,
+            16,
+            -515
+          ],
+          [
+            -392,
+            18,
+            -435
+          ],
+          [
+            -355,
+            17,
+            -485
+          ],
+          [
+            -440,
+            14,
+            -405
+          ],
+          [
+            -320,
+            20,
+            -380
+          ],
+          [
+            -370,
+            15,
+            -560
+          ]
+        ],
+        "birds": [
+          {
+            "cx": -520,
+            "cz": -580,
+            "r": 95,
+            "alt": 46,
+            "speed": 0.34
+          },
+          {
+            "cx": -410,
+            "cz": -460,
+            "r": 78,
+            "alt": 58,
+            "speed": -0.28
+          },
+          {
+            "cx": -560,
+            "cz": -740,
+            "r": 110,
+            "alt": 42,
+            "speed": 0.26
+          },
+          {
+            "cx": -480,
+            "cz": -340,
+            "r": 85,
+            "alt": 52,
+            "speed": 0.31
+          },
+          {
+            "cx": -640,
+            "cz": -900,
+            "r": 120,
+            "alt": 48,
+            "speed": -0.24
+          },
+          {
+            "cx": 1020,
+            "cz": 1940,
+            "r": 95,
+            "alt": 575,
+            "speed": 0.28
+          },
+          {
+            "cx": -380,
+            "cz": -1300,
+            "r": 95,
+            "alt": 62,
+            "speed": 0.3
+          }
+        ],
+        "swans": [
+          {
+            "cx": -535,
+            "cz": -605,
+            "r": 14,
+            "speed": 0.22
+          },
+          {
+            "cx": -555,
+            "cz": -570,
+            "r": 18,
+            "speed": -0.18
+          },
+          {
+            "cx": -575,
+            "cz": -880,
+            "r": 16,
+            "speed": 0.2
+          },
+          {
+            "cx": -545,
+            "cz": -440,
+            "r": 15,
+            "speed": -0.21
+          }
+        ]
+      },
+      "oldTownBox": [
+        -510,
+        -220,
+        -620,
+        -280
+      ],
+      "shipRoute": [
+        [
+          -595,
+          -960
+        ],
+        [
+          -568,
+          -906
+        ],
+        [
+          -562,
+          -760
+        ],
+        [
+          -548,
+          -638
+        ],
+        [
+          -552,
+          -585
+        ],
+        [
+          -585,
+          -450
+        ],
+        [
+          -660,
+          -180
+        ],
+        [
+          -790,
+          320
+        ],
+        [
+          -930,
+          880
+        ],
+        [
+          -1045,
+          1445
+        ]
+      ],
+      "handTrees": [
+        [
+          986,
+          1948,
+          8.8
+        ],
+        [
+          980,
+          1941,
+          7.4
+        ],
+        [
+          984,
+          1932,
+          9.5
+        ],
+        [
+          992,
+          1916,
+          8.2
+        ],
+        [
+          985,
+          1910,
+          7.0
+        ],
+        [
+          72,
+          1198,
+          8.5
+        ],
+        [
+          66,
+          1191,
+          7.2
+        ]
+      ],
+      "handTrailSigns": [
+        [
+          1003.5,
+          1933.0,
+          0.45
+        ],
+        [
+          1016.0,
+          1918.0,
+          -0.8
+        ],
+        [
+          94.5,
+          1188.5,
+          0.65
+        ]
+      ],
+      "monuments": {
+        "zytturm": {
+          "e": 2681620.0,
+          "n": 1224465.0,
+          "r": 18.0,
+          "minH": 25.0,
+          "replace": true,
+          "collider": [
+            [
+              -4.1,
+              -4.1,
+              4.1,
+              4.1
+            ]
+          ]
+        },
+        "burgZug": {
+          "egid": "322322",
+          "e": 2681742.6,
+          "n": 1224357.9,
+          "r": 12.0,
+          "minH": 20.0,
+          "replace": true,
+          "collider": [
+            [
+              -6.8,
+              -6.1,
+              6.8,
+              6.1
+            ],
+            [
+              4.5,
+              -4.4,
+              12.7,
+              6.0
+            ]
+          ]
+        },
+        "stOswald": {
+          "egid": "191781397",
+          "e": 2681681.6,
+          "n": 1224366.0,
+          "r": 18.0,
+          "minH": 45.0
+        }
+      },
+      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug",
+      "landmarks": [
+        {
+          "id": "seepromenade",
+          "name": "Landsgemeindeplatz & Seepromenade",
+          "short": "Seepromenade",
+          "blurb": "Lakefront square with wooden piers and the MS Zug steamer.",
+          "x": -485,
+          "z": -580,
+          "travel": {
+            "x": -496,
+            "z": -592
+          },
+          "kind": "lake"
+        },
+        {
+          "id": "zytturm",
+          "name": "Zug Altstadt & Zytturm",
+          "short": "Zytturm",
+          "blurb": "The old town clocktower at Kolinplatz.",
+          "x": -380,
+          "z": -465,
+          "travel": {
+            "x": -392,
+            "z": -447
+          },
+          "kind": "town",
+          "aliases": [
+            "Altstadt"
+          ]
+        },
+        {
+          "id": "burg",
+          "name": "Burg Zug & St. Oswald",
+          "short": "Burg Zug",
+          "blurb": "Half-timbered keep inside its ring wall, next to St. Oswald.",
+          "x": -270,
+          "z": -360,
+          "travel": {
+            "x": -271,
+            "z": -342
+          },
+          "kind": "castle",
+          "aliases": [
+            "Burg Zug"
+          ]
+        },
+        {
+          "id": "zug_bhf",
+          "name": "Zug Bahnhof & Metalli",
+          "short": "Bahnhof",
+          "blurb": "Glass-and-steel station hall where trains and buses meet.",
+          "x": -358,
+          "z": -1310,
+          "travel": {
+            "x": -354,
+            "z": -1324
+          },
+          "kind": "station"
+        },
+        {
+          "id": "herti",
+          "name": "Herti & Schutzengel",
+          "short": "Herti",
+          "blurb": "Quiet western quarter between the tracks and the lake.",
+          "x": -990,
+          "z": -1303,
+          "kind": "town",
+          "aliases": [
+            "Herti"
+          ]
+        },
+        {
+          "id": "guthirt",
+          "name": "Guthirt & Neustadt",
+          "short": "Guthirt",
+          "blurb": "The newer town north-east of the station.",
+          "x": -160,
+          "z": -1580,
+          "kind": "town",
+          "aliases": [
+            "Guthirt"
+          ]
+        },
+        {
+          "id": "oberwil",
+          "name": "Oberwil bei Zug (See)",
+          "short": "Oberwil",
+          "blurb": "Lakeside village south of the city.",
+          "x": -987,
+          "z": 1445,
+          "kind": "lake",
+          "aliases": [
+            "Oberwil b. Zug",
+            "Oberwil"
+          ]
+        },
+        {
+          "id": "schoenegg",
+          "name": "Schönegg (Zugerbergbahn)",
+          "short": "Schönegg",
+          "blurb": "Lower station of the Zugerberg funicular.",
+          "x": 101,
+          "z": 1176,
+          "travel": {
+            "x": 88,
+            "z": 1184
+          },
+          "kind": "station",
+          "aliases": [
+            "Schönegg"
+          ]
+        },
+        {
+          "id": "zugerberg",
+          "name": "Zugerberg Summit & Hochwacht",
+          "short": "Zugerberg",
+          "blurb": "The summit, 1,038 m, with alpine trails and wide views.",
+          "x": 1025,
+          "z": 1945,
+          "travel": {
+            "x": 1008,
+            "z": 1938
+          },
+          "kind": "mountain",
+          "aliases": [
+            "Zugerberg"
+          ]
+        }
+      ]
+    }
+  }
+}

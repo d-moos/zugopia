@@ -1,7 +1,10 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { GlobalTerrainSampler, WorldManifest } from "./types";
 import { createPBRFlagstones } from "../pbrTextures";
+import { MAP } from "../maps";
+import { splitInstancedByCell } from "./cellSplit";
+
+const WB = MAP.bounds;
 
 export interface WorldPropsSystem {
   group: THREE.Group;
@@ -9,7 +12,7 @@ export interface WorldPropsSystem {
 }
 
 /**
- * Splits a flat triangle position array into a 3x3 spatial sector grid (1000m x 1500m)
+ * Splits a flat triangle position array into a spatial sector grid (about 1000 m x 1500 m, at least 3 x 3)
  * with computed normals, planar UVs, and tight bounding spheres for automatic GPU frustum culling!
  */
 function addSectoredTriMeshes(
@@ -21,13 +24,15 @@ function addSectoredTriMeshes(
   name = ""
 ) {
   if (triFloats.length < 9) return;
-  const buckets: number[][] = Array.from({ length: 9 }, () => []);
+  const nx = Math.max(3, Math.ceil((WB.maxX - WB.minX) / 1000));
+  const nz = Math.max(3, Math.ceil((WB.maxZ - WB.minZ) / 1500));
+  const buckets: number[][] = Array.from({ length: nx * nz }, () => []);
   for (let i = 0; i < triFloats.length; i += 9) {
     const cx = (triFloats[i] + triFloats[i + 3] + triFloats[i + 6]) / 3;
     const cz = (triFloats[i + 2] + triFloats[i + 5] + triFloats[i + 8]) / 3;
-    const sx = Math.max(0, Math.min(2, Math.floor((cx + 1500) / 1000)));
-    const sz = Math.max(0, Math.min(2, Math.floor((cz + 2000) / 1500)));
-    const b = buckets[sz * 3 + sx];
+    const sx = Math.max(0, Math.min(nx - 1, Math.floor(((cx - WB.minX) / (WB.maxX - WB.minX)) * nx)));
+    const sz = Math.max(0, Math.min(nz - 1, Math.floor(((cz - WB.minZ) / (WB.maxZ - WB.minZ)) * nz)));
+    const b = buckets[sz * nx + sx];
     for (let k = 0; k < 9; k++) b.push(triFloats[i + k]);
   }
 
@@ -69,7 +74,7 @@ function addSectoredTriMeshes(
  * - 714 REAL surveyed 3D stepped outdoor stone staircases & ramps (AV ms:SOSF 'wichtige_Treppe')
  * - 38 REAL surveyed Lake Zug wooden landing piers & jetties (AV ms:SOSF 'Landungssteg')
  * - 119 REAL surveyed pedestrian footbridges (AV ms:SOSF 'Bruecke_Passerelle')
- * - 80 REAL fountains, 594 oriented benches, 27 playgrounds, 214 café parasols & 393 vintage streetlamps
+ * - 80 REAL fountains, 594 oriented benches, 27 playgrounds & 393 vintage streetlamps
  */
 export function buildWorldPropsV3(
   manifest: WorldManifest,
@@ -175,7 +180,7 @@ export function buildWorldPropsV3(
     bInst.castShadow = true;
 
     p.fountains.forEach(([x, , z], i) => {
-      const y = Math.max(0.35, sampler.sample(x, z));
+      const y = sampler.standY(x, z, 0.35);
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -204,7 +209,7 @@ export function buildWorldPropsV3(
 
     // Yaw comes from the pipeline (facing the lake or the nearest path); benches without one are not exported.
     p.benches.forEach(([x, , z, yaw], i) => {
-      const y = Math.max(0.35, sampler.sample(x, z));
+      const y = sampler.standY(x, z, 0.35);
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
@@ -216,7 +221,7 @@ export function buildWorldPropsV3(
     backInst.instanceMatrix.needsUpdate = true;
     seatInst.computeBoundingSphere();
     backInst.computeBoundingSphere();
-    group.add(seatInst, backInst);
+    group.add(...[seatInst, backInst].map((m) => splitInstancedByCell(m)));
   }
 
   // 3. ALL 33 REAL Zug Playgrounds (Instanced!)
@@ -235,7 +240,7 @@ export function buildWorldPropsV3(
     tInst.castShadow = true;
 
     p.playgrounds.forEach(([x, , z], i) => {
-      const y = Math.max(0.35, sampler.sample(x, z));
+      const y = sampler.standY(x, z, 0.35);
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -250,32 +255,8 @@ export function buildWorldPropsV3(
     group.add(sInst, tInst, rInst);
   }
 
-  // 4. REAL Zug Café Parasols (237 real cafés/restaurants — 2 instanced draw calls!)
-  if (p.cafes.length > 0) {
-    const poleGeo = new THREE.CylinderGeometry(0.07, 0.09, 2.5, 6);
-    poleGeo.translate(0, 1.25, 0);
-    const umbGeo = new THREE.ConeGeometry(1.65, 0.72, 8);
-    umbGeo.translate(0, 2.45, 0);
-
-    const pInst = new THREE.InstancedMesh(poleGeo, darkWoodMat, p.cafes.length);
-    const uInst = new THREE.InstancedMesh(umbGeo, new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.45 }), p.cafes.length);
-    const cols = [new THREE.Color("#e8564a"), new THREE.Color("#3c83c9"), new THREE.Color("#f0b840"), new THREE.Color("#4da36f")];
-
-    p.cafes.forEach(([x, , z], i) => {
-      const y = Math.max(0.35, sampler.sample(x, z));
-      dummy.position.set(x + 2.5, y, z + 2.5);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      pInst.setMatrixAt(i, dummy.matrix);
-      uInst.setMatrixAt(i, dummy.matrix);
-      uInst.setColorAt(i, cols[i % cols.length]);
-    });
-    pInst.instanceMatrix.needsUpdate = true;
-    uInst.instanceMatrix.needsUpdate = true;
-    if (uInst.instanceColor) uInst.instanceColor.needsUpdate = true;
-    group.add(pInst, uInst);
-  }
+  // 4. Café parasols are drawn by layers/cafes.layer.ts (terrace spots baked by tlm_layers/bake_cafes.py);
+  //    p.cafes only holds the venues' address markers.
 
   // 4b. REAL Road-Edge Vintage Streetlamps (393 lamps across City of Zug — 3 instanced draw calls!)
   if (p.streetlamps && p.streetlamps.length > 0) {
@@ -298,7 +279,7 @@ export function buildWorldPropsV3(
     const lpCapInst = new THREE.InstancedMesh(lpCapGeo, ironMat, p.streetlamps.length);
 
     p.streetlamps.forEach(([x, , z], i) => {
-      const y = Math.max(0.35, sampler.sample(x, z));
+      const y = sampler.standY(x, z, 0.35);
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -313,7 +294,7 @@ export function buildWorldPropsV3(
     lpPoleInst.computeBoundingSphere();
     lpGlobeInst.computeBoundingSphere();
     lpCapInst.computeBoundingSphere();
-    group.add(lpPoleInst, lpGlobeInst, lpCapInst);
+    group.add(...[lpPoleInst, lpGlobeInst, lpCapInst].map((m) => splitInstancedByCell(m)));
   }
 
   // 4c. Official swisstopo Wanderwege Yellow Swiss Hiking Trail Signposts (Gelbe Wegweiser!)
@@ -338,7 +319,7 @@ export function buildWorldPropsV3(
     postInst.castShadow = true;
 
     p.trailSigns.forEach((ts, i) => {
-      const y = Math.max(0.35, sampler.sample(ts.x, ts.z));
+      const y = sampler.standY(ts.x, ts.z, 0.35);
       dummy.position.set(ts.x, y, ts.z);
       dummy.rotation.set(0, ts.yaw, 0);
       dummy.scale.set(1.15, 1.15, 1.15);
@@ -356,7 +337,7 @@ export function buildWorldPropsV3(
     b1Inst.computeBoundingSphere();
     b2Inst.computeBoundingSphere();
     tipInst.computeBoundingSphere();
-    group.add(postInst, b1Inst, b2Inst, tipInst);
+    group.add(...[postInst, b1Inst, b2Inst, tipInst].map((m) => splitInstancedByCell(m)));
   }
 
   // 4d. Rustic Swiss Alpine Split-Rail Timber Pasture Fences along Zugerberg Wanderwege!
@@ -373,7 +354,7 @@ export function buildWorldPropsV3(
     const fr2Inst = new THREE.InstancedMesh(fRail2Geo, woodMat, p.alpineFences.length);
 
     p.alpineFences.forEach((fn, i) => {
-      const y = Math.max(0.35, sampler.sample(fn.x, fn.z));
+      const y = sampler.standY(fn.x, fn.z, 0.35);
       dummy.position.set(fn.x, y, fn.z);
       dummy.rotation.set(0, fn.yaw, 0);
       dummy.scale.set(1, 1, 1);
@@ -388,35 +369,7 @@ export function buildWorldPropsV3(
     fpInst.computeBoundingSphere();
     fr1Inst.computeBoundingSphere();
     fr2Inst.computeBoundingSphere();
-    group.add(fpInst, fr1Inst, fr2Inst);
-  }
-
-  // 4e. Authentic Swiss Golden-Yellow Pedestrian Zebra Crosswalks ('Gelbe Fussgängerstreifen' — 1 single draw call!)
-  if (p.crosswalks && p.crosswalks.length > 0) {
-    const bars: THREE.BufferGeometry[] = [];
-    for (let b = -2; b <= 2; b++) {
-      const bar = new THREE.BoxGeometry(0.95, 0.05, 3.4);
-      bar.translate(b * 1.35, 0.08, 0);
-      bars.push(bar);
-    }
-    const cwGeo = mergeGeometries(bars, false);
-    bars.forEach((b) => b.dispose());
-    const cwMat = new THREE.MeshStandardMaterial({ color: "#f6c71a", roughness: 0.55 });
-    const cwInst = new THREE.InstancedMesh(cwGeo, cwMat, p.crosswalks.length);
-    cwInst.receiveShadow = true;
-
-    p.crosswalks.forEach((cw, i) => {
-      const y = Math.max(0.35, sampler.sample(cw.x, cw.z));
-      dummy.position.set(cw.x, y, cw.z);
-      // Zebra bars run parallel to road traffic (along Z in local frame), laid side-by-side across the road width (X)!
-      dummy.rotation.set(0, cw.yaw, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      cwInst.setMatrixAt(i, dummy.matrix);
-    });
-    cwInst.instanceMatrix.needsUpdate = true;
-    cwInst.computeBoundingSphere();
-    group.add(cwInst);
+    group.add(...[fpInst, fr1Inst, fr2Inst].map((m) => splitInstancedByCell(m)));
   }
 
   // 5. Ambient Bobbing Toy Sailboats scattered across Lake Zug (v4 ORIGIN_N = 1224000)
@@ -429,7 +382,7 @@ export function buildWorldPropsV3(
     [-1410, 1920], [-1080, -1620],
   ];
   spots.forEach(([bx, bz], i) => {
-    if (sampler.sample(bx, bz) > 0.2) return;
+    if (!sampler.isLakeAt(bx, bz, 0.2)) return;
     const bg = new THREE.Group();
     const hull = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 1.0, 6.8),

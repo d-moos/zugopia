@@ -13,8 +13,13 @@ import {
 import { evalAllConditions, type EvalStateSnapshot } from "./conditions";
 import { rpgEvents } from "./events";
 import { resolveText } from "./i18n";
+import { MAP, MAP_STORAGE_SUFFIX } from "../../maps";
 
-export const SAVE_STORAGE_KEY = "zugopia_rpg_save_v1";
+export const SAVE_STORAGE_KEY = `zugopia_rpg_save_v1${MAP_STORAGE_SUFFIX}`;
+
+const SPAWN_POS = { x: MAP.spawn[0], y: 1, z: MAP.spawn[1] };
+/** Landmark a new game starts at (already discovered). */
+const START_LANDMARKS = MAP.landmarks.slice(0, 1).map((l) => l.name);
 
 export interface ActiveQuestState {
   stageId: string;
@@ -157,13 +162,13 @@ export const useRpgStore = create<RpgState>((set, get) => ({
   weather: "clear",
   activeInteriorId: null,
   overworldReturnPos: null,
-  playerPos: { x: -496, y: 1, z: -592 },
+  playerPos: { ...SPAWN_POS },
   chf: 25,
   inventory: { item_field_camera: 1 },
   flags: {},
   activeQuests: {},
   completedQuests: [],
-  discoveredLandmarks: ["Landsgemeindeplatz & Seepromenade"],
+  discoveredLandmarks: [...START_LANDMARKS],
   activeDialogue: null,
   nearbyPrompt: null,
   toasts: [],
@@ -538,7 +543,7 @@ export const useRpgStore = create<RpgState>((set, get) => ({
     const ret = s.overworldReturnPos ??
       (interior
         ? { x: interior.overworldDoor.exitX, z: interior.overworldDoor.exitZ }
-        : { x: -496, z: -592 });
+        : { x: SPAWN_POS.x, z: SPAWN_POS.z });
     set({
       activeInteriorId: null,
       activeDialogue: null,
@@ -648,7 +653,7 @@ export const useRpgStore = create<RpgState>((set, get) => ({
         weather: data.weather ?? "clear",
         activeInteriorId: data.activeInteriorId ?? null,
         overworldReturnPos: data.overworldReturnPos ?? null,
-        playerPos: data.playerPos ?? { x: -496, y: 1, z: -592 },
+        playerPos: data.playerPos ?? { ...SPAWN_POS },
         chf: data.chf ?? 25,
         inventory: data.inventory ?? { item_field_camera: 1 },
         flags: data.flags ?? {},
@@ -683,13 +688,13 @@ export const useRpgStore = create<RpgState>((set, get) => ({
       weather: "clear",
       activeInteriorId: null,
       overworldReturnPos: null,
-      playerPos: { x: -496, y: 1, z: -592 },
+      playerPos: { ...SPAWN_POS },
       chf: 25,
       inventory: { item_field_camera: 1 },
       flags: {},
       activeQuests: {},
       completedQuests: [],
-      discoveredLandmarks: ["Landsgemeindeplatz & Seepromenade"],
+      discoveredLandmarks: [...START_LANDMARKS],
       waypoint: null,
       activeDialogue: null,
       journalOpen: false,
@@ -698,7 +703,7 @@ export const useRpgStore = create<RpgState>((set, get) => ({
     });
     rpgEvents.emit("time_changed", { timeSlice: "day" });
     rpgEvents.emit("weather_changed", { weather: "clear" });
-    rpgEvents.emit("teleport_requested", { x: -496, z: -592, camDistance: 82 });
+    rpgEvents.emit("teleport_requested", { x: SPAWN_POS.x, z: SPAWN_POS.z, camDistance: 82 });
     rpgEvents.emit("scenario_loaded", { scenarioId: null });
     get().pushToast("🌱", "New Zugopia adventure started");
   },

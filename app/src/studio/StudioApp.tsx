@@ -10,6 +10,7 @@ import { LocalizationDesk } from "./LocalizationDesk";
 import { ShowcaseView } from "./ShowcaseView";
 import { UiGallery } from "./UiGallery";
 import "./studio.css";
+import { dataUrl } from "../maps";
 
 type StudioRoom = "showcase" | "ui" | "dialogues" | "translations" | "notes";
 
@@ -31,7 +32,7 @@ export const StudioApp: React.FC = () => {
 
   useEffect(() => {
     reloadBundle().catch((err) => setLoadError(String(err)));
-    fetch("/data/v4/world_manifest.json")
+    fetch(dataUrl("world_manifest.json"))
       .then((r) => r.json())
       .then((m) => setManifest(m as WorldManifest))
       .catch(() => {});

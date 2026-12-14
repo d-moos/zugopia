@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { InteriorDef, InteriorProp } from "../schema";
+import { buildArenaInteriorScene } from "./arenaInterior";
 
 export interface BuiltInteriorScene {
   scene: THREE.Scene;
@@ -184,7 +185,7 @@ export function buildPropMesh(prop: InteriorProp): THREE.Object3D {
   return group;
 }
 
-function buildMiniPlayerAvatar(): THREE.Group {
+export function buildMiniPlayerAvatar(): THREE.Group {
   const g = new THREE.Group();
   const redMat = new THREE.MeshStandardMaterial({ color: "#dc2626", roughness: 0.42 });
   const skinMat = new THREE.MeshStandardMaterial({ color: "#ffe0c4", roughness: 0.55 });
@@ -225,6 +226,7 @@ export function buildPocketInteriorScene(
   def: InteriorDef,
   aspect: number
 ): BuiltInteriorScene {
+  if (def.style === "arena") return buildArenaInteriorScene(def, aspect);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color("#141923");
 

@@ -10,6 +10,7 @@ import {
 } from "../schema";
 import { rpgEvents } from "./events";
 import { useRpgStore } from "./store";
+import { MAP, MAP_STORAGE_SUFFIX } from "../../maps";
 
 export interface DeepLinkOptions {
   scenario?: string;
@@ -35,6 +36,8 @@ export interface DeepLinkOptions {
  */
 export function buildDeepLinkUrl(opts: DeepLinkOptions, basePath = "/"): string {
   const params = new URLSearchParams();
+  // A spot (pin, view link) is on the map it was taken on; scenes belong to the story's map
+  if (opts.x !== undefined && MAP_STORAGE_SUFFIX) params.set("map", MAP.id);
   if (opts.scenario) params.set("scenario", opts.scenario);
   if (opts.interior) params.set("interior", opts.interior);
   if (opts.x !== undefined) params.set("x", String(Math.round(opts.x)));

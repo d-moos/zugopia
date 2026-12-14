@@ -1,0 +1,19 @@
+{
+  "id": "interior_evz_arena",
+  "nameKey": "interior.evz_arena.name",
+  "style": "arena",
+  "width": 72,
+  "depth": 38,
+  "height": 17,
+  "wallColor": "#1b2536",
+  "floorColor": "#6f7780",
+  "ambientColor": "#eaf2ff",
+  "overworldDoor": {
+    "labelKey": "interior.evz_arena.door"
+  },
+  "spawn": {
+    "x": 0,
+    "z": 15.6
+  },
+  "props": []
+}

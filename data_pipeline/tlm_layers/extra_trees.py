@@ -30,6 +30,7 @@ import hashlib
 import json
 import math
 import os
+import sys
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -38,23 +39,26 @@ from shapely import STRtree, points as shp_points
 from shapely.geometry import Polygon
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RAW_DIR = os.path.join(os.path.dirname(HERE), "raw")
-TLM_PATH = os.path.join(RAW_DIR, "tlm3d_einzelbaum_zug_v4.json")
+sys.path.insert(0, os.path.dirname(HERE))
+import region as R  # noqa: E402  (the map being built: --region, see region.py)
+
+RAW_DIR = R.RAW_DIR
+TLM_PATH = R.tlm_file("einzelbaum")
 CHM_PATH = os.path.join(RAW_DIR, "swisssurface3d_chm_2m.npz")
-AV_DIR = os.path.join(RAW_DIR, "av_zug_v4")
+AV_DIR = R.AV_DIR
 PREP_PATH = os.path.join(RAW_DIR, "tlm_trees_prepared_v4.npz")
-RAIL_PATH = os.path.join(RAW_DIR, "tlm3d_eisenbahn_zug_v4.json")
-CHUNK_DIR = os.path.join(os.path.dirname(os.path.dirname(HERE)), "app", "public", "data", "v4", "chunks")
+RAIL_PATH = R.tlm_file("eisenbahn")
+CHUNK_DIR = R.CHUNK_DIR
 RAIL_CLEARANCE = 4.5  # m from a surface/bridge rail axis (the bed is carved +-5.2 m)
 
-# Same constants as build_v4_zug.py (not imported: the build runs as __main__)
-ORIGIN_E, ORIGIN_N, LAKE_LEVEL = 2682000.0, 1224000.0, 413.72
-MIN_X, MAX_X, MIN_Z, MAX_Z = -1500.0, 1500.0, -2000.0, 2500.0
-CHUNK_SIZE = 500.0
+ORIGIN_E, ORIGIN_N = R.ORIGIN_E, R.ORIGIN_N
+MIN_X, MAX_X, MIN_Z, MAX_Z = R.MIN_X, R.MAX_X, R.MIN_Z, R.MAX_Z
+CHUNK_SIZE = R.CHUNK_SIZE
+MOUNTAIN_Y = R.MOUNTAIN_Y  # y of the mountain line (regions.json 'mountainY'); inf on a lowland map
 GML = "{http://www.opengis.net/gml}"
 
-# Spawn and fast-travel targets (app/src/ui/hud/landmarks.ts `travel`): keep trunk colliders off them
-CLEAR_POINTS = [(-496.0, -592.0), (-392.0, -447.0), (-271.0, -342.0), (-354.0, -1324.0), (88.0, 1184.0), (1008.0, 1938.0)]
+# Spawn and fast-travel targets (regions.json landmarks `travel`): keep trunk colliders off them
+CLEAR_POINTS = [(float(l["travel"]["x"]), float(l["travel"]["z"])) for l in R.CFG.get("landmarks", []) if l.get("travel")]
 CLEAR_RADIUS = 6.0
 
 # Ground classes of a TLM tree point (prepared cache)
@@ -260,7 +264,7 @@ def prepare(force=False, verbose=True):
         if MIN_X <= x < MAX_X and MIN_Z <= z < MAX_Z:
             xs.append(x)
             zs.append(z)
-            ts.append(h - LAKE_LEVEL)
+            ts.append(h - R.lake_level())
     x = np.array(xs, dtype=np.float64)
     z = np.array(zs, dtype=np.float64)
 
@@ -351,9 +355,9 @@ def tree_kind(x, y, z, lc):
     r = _hash01(x, z, "kind")
     if lc == LC_FOREST:
         return forest_code(x, y, z)
-    if y > 105.0:
+    if y > MOUNTAIN_Y:
         return 1.0
-    if y > 75.0:
+    if y > MOUNTAIN_Y - 30.0:
         return 1.0 if r < 0.74 else 0.0
     if lc == LC_MEADOW:
         return 2.0 if r < 0.12 else (9.0 if r < 0.45 else 0.0)
@@ -365,7 +369,7 @@ def tree_kind(x, y, z, lc):
 def area_of(x, y, z):
     """Report areas: Zugerberg >= 700 m a.s.l.; Schönegg 520-700 m (the slope with the ZBB Talstation);
     below 520 m Oberwil south of z = 700 (N 1223300), City of Zug north of it."""
-    a = y + LAKE_LEVEL
+    a = y + R.lake_level()
     if a >= 700.0:
         return "Zugerberg"
     if a >= 520.0:
@@ -459,7 +463,7 @@ def load_extra_trees(trees_by_chunk, sample_h, dedupe_radius=3.0, forest_radius=
             drop("road/rail")
             continue
         y = float(sample_h(x, z))
-        if lc == LC_WATER or y < 0.45:
+        if lc == LC_WATER or R.LAKE_FLOOR < y < 0.45:
             drop("water/lake")
             continue
         if any((x - a) ** 2 + (z - b) ** 2 < CLEAR_RADIUS ** 2 for a, b in CLEAR_POINTS):

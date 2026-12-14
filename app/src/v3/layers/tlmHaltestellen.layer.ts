@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { WorldLayer } from "./index";
+import { dataUrl } from "../../maps";
 
 /**
  * swissTLM3D TLM_HALTESTELLE stops that manifest.transitStops (BAV) lacks (asset:
@@ -22,7 +23,7 @@ interface Stop {
 const layer: WorldLayer = {
   name: "tlm-haltestellen",
   async install({ sampler }) {
-    const res = await fetch("/data/v4/tlm/haltestellen.json");
+    const res = await fetch(dataUrl("tlm/haltestellen.json"));
     if (!res.ok) return;
     const data = (await res.json()) as { missing: Stop[] };
     const stops = data.missing || [];
@@ -46,7 +47,7 @@ const layer: WorldLayer = {
     const blue = new THREE.Color("#1f3d7a");
     const dummy = new THREE.Object3D();
     stops.forEach((s, i) => {
-      dummy.position.set(s.x, Math.max(0.4, sampler.sample(s.x, s.z)), s.z);
+      dummy.position.set(s.x, sampler.standY(s.x, s.z, 0.4), s.z);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       poleI.setMatrixAt(i, dummy.matrix);

@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { GlobalTerrainSampler } from "./types";
 import { ChunkManager } from "./chunkManager";
 import { applyOcclusionCutout } from "./occlusionCutout";
+import { MAP } from "../maps";
 
 /*
  * Trees: seven crown shapes + one trunk, instanced per 500 m chunk. Which shape, size and shade a
@@ -275,8 +276,8 @@ function pickFrom(mix: Mix, r: number): LookName {
   return mix[0][0];
 }
 
-/** Sub-alpine ground (Lake Zug + 105 m), same line as in extra_trees.py. */
-const HIGH_Y = 105;
+/** Sub-alpine ground: the map's mountain line (regions.json mountainY), same line as in extra_trees.py. */
+const HIGH_Y = MAP.mountainY ?? Infinity;
 /** Ground this close above the lake counts as lakeside. */
 const SHORE_Y = 1.6;
 
@@ -372,7 +373,7 @@ export function buildChunkTrees(
     const x = data[i];
     const z = data[i + 2];
     const y = sampler.sample(x, z);
-    if (y < 0.45) continue;
+    if (sampler.isLakeAt(x, z, 0.4499)) continue;
     const code = Math.round(data[i + 4]);
     const name = chooseLook(code, x, y, z);
 
@@ -546,7 +547,7 @@ export class LivingGroundCover {
         const wz = (gz + (this.hash(gx + 19, gz - 7) - 0.5) * 0.82) * STEP;
 
         const wy = this.sampler.sample(wx, wz);
-        if (wy < 0.5) continue;
+        if (this.sampler.isLakeAt(wx, wz, 0.4999)) continue;
         // STRICT cadastral grass check — never sprouts on asphalt, cobblestones, or sidewalks!
         if (!this.chunks.isGrassAt(wx, wz)) continue;
         if (this.chunks.hitsBuilding(wx, wz)) continue;

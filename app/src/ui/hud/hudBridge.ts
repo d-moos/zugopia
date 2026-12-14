@@ -8,6 +8,7 @@
  *  - hudActions: imperative engine commands the HUD may call. main.ts registers the real ones.
  */
 import { create } from "zustand";
+import { MAP } from "../../maps";
 
 export type TravelMode = "walk" | "bike" | "boat" | "heli";
 export type QualityPreset = "fast" | "balanced" | "ultra";
@@ -77,8 +78,8 @@ export const useHudStore = create<HudEngineState>((set, get) => ({
 
 /** Per-frame values written by the render loop. World metres; +x = east, +z = south (north is -z). */
 export const hudLive = {
-  x: -496,
-  z: -592,
+  x: MAP.spawn[0],
+  z: MAP.spawn[1],
   /** Camera orbit yaw in radians. Camera sits at lookAt + (sin(yaw), _, cos(yaw)) * dist, i.e. it LOOKS toward (-sin(yaw), -cos(yaw)) in (x, z). */
   camYaw: -0.62,
   /** Camera zoom distance in metres. */

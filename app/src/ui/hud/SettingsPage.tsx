@@ -2,8 +2,9 @@ import React, { useState } from "react";
 import { useRpgStore } from "../../rpg/core/store";
 import type { LocaleCode } from "../../rpg/schema";
 import { blurAfterClick, hudActions, useHudStore, type QualityPreset, type TextSpeed } from "./hudBridge";
+import { MAP } from "../../maps";
 
-const DATA_LINE = "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug";
+const DATA_LINE = MAP.attribution;
 
 interface SegOption<T extends string> {
   value: T;

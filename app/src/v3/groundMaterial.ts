@@ -8,6 +8,10 @@
  * Everything is derived from those, so new map areas need no extra work.
  */
 import * as THREE from "three";
+import { dataUrl, MAP as WORLD_MAP } from "../maps";
+
+/** Mountain line of the map (alpine gravel above it); far above everything on lowland maps. */
+const MOUNTAIN_Y = WORLD_MAP.mountainY ?? 1e6;
 
 /** 256² tileable smooth noise, four independent channels around 0.5. */
 function createNoiseTexture(): THREE.DataTexture {
@@ -60,7 +64,7 @@ function rgb(hex: string): string {
 }
 
 export function loadGroundDetail(loader: THREE.TextureLoader, cx: number, cz: number): THREE.Texture {
-  const tex = loader.load(`/data/v4/chunks/d_${cx}_${cz}.png`);
+  const tex = loader.load(dataUrl(`chunks/d_${cx}_${cz}.png`));
   tex.colorSpace = THREE.NoColorSpace;
   tex.premultiplyAlpha = false;
   tex.generateMipmaps = false;
@@ -129,7 +133,7 @@ const MAP_FRAGMENT = /* glsl */ `
   float setting = clamp((det.a * 255.0 - 128.0) / 100.0, 0.0, 1.0) * loaded;
   float urban = smoothstep(0.05, 0.45, setting);
   float oldTown = smoothstep(0.55, 0.95, setting);
-  float mountain = smoothstep(68.0, 128.0, vTerrainWorldPos.y);
+  float mountain = smoothstep(${(MOUNTAIN_Y - 37).toFixed(1)}, ${(MOUNTAIN_Y + 23).toFixed(1)}, vTerrainWorldPos.y);
   float alpine = clamp((vTerrainWorldPos.y - 40.0) / 360.0, 0.0, 1.0);
 
   vec4 nBig = texture2D(uNoise, w / 97.0);

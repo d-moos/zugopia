@@ -1,0 +1,148 @@
+{
+ "source": "swisstopo swissBATHY3D (swissbathy3d_hallwilersee, 1 m ESRI ASCII, LV95/LN02)",
+ "cols": 438,
+ "rows": 663,
+ "step": 8.0,
+ "minX": -1000.0,
+ "minZ": -1800.0,
+ "lakeLevel": 448.67,
+ "encoding": "uint16 LE; 0 = no data; depth_m = v / 100 - 10 (below lake level)",
+ "depthOffset": -10.0,
+ "depthScale": 0.01,
+ "deepestInWorld": {
+  "zMasl": 409.82,
+  "depth": 38.85,
+  "local": [
+   659.5,
+   1999.5
+  ],
+  "lv95": [
+   2658159.5,
+   1239000.5
+  ]
+ },
+ "deepestInBakeBox": 46.26,
+ "datumChecks": {
+  "bathyAtTlmShore": {
+   "n": 6392,
+   "median": 448.46,
+   "p10": 448.11,
+   "p90": 448.6
+  },
+  "bathyMinusAlti": {
+   "nOverlap": 632249,
+   "nDryShoreStrip": 503,
+   "median": -0.62,
+   "mad": 0.138
+  },
+  "altiOverOpenWater": {
+   "n": 576359,
+   "median": 448.68,
+   "p1": 448.67,
+   "p99": 448.68
+  }
+ },
+ "shorelineVsTerrain": {
+  "nPoints": 6372,
+  "fracTerrainLandOverSurvey": 0.099,
+  "fracTerrainWaterOverSurvey": 0.292,
+  "medianSigned": 0.0,
+  "medianAbs": 0.0,
+  "p90Abs": 4.57,
+  "p99Abs": 11.09,
+  "maxAbs": 12.55,
+  "worst": [
+   {
+    "at": [
+     23,
+     736
+    ],
+    "offset": -12.6
+   },
+   {
+    "at": [
+     -54,
+     992
+    ],
+    "offset": -12.4
+   },
+   {
+    "at": [
+     34,
+     636
+    ],
+    "offset": -12.0
+   },
+   {
+    "at": [
+     -29,
+     1167
+    ],
+    "offset": -11.9
+   },
+   {
+    "at": [
+     -6,
+     1228
+    ],
+    "offset": -11.5
+   },
+   {
+    "at": [
+     29,
+     547
+    ],
+    "offset": -11.4
+   },
+   {
+    "at": [
+     153,
+     152
+    ],
+    "offset": -11.2
+   },
+   {
+    "at": [
+     405,
+     -170
+    ],
+    "offset": -10.3
+   }
+  ],
+  "shipStops150m": {
+   "Boniswil (See)": {
+    "n": 362,
+    "medianSigned": 0.0,
+    "medianAbs": 0.0,
+    "p90Abs": 1.5,
+    "maxAbs": 3.25,
+    "maxAt": [
+     -43,
+     1368
+    ],
+    "signedAtMax": -3.25
+   },
+   "Seengen (See)": {
+    "n": 415,
+    "medianSigned": -1.07,
+    "medianAbs": 1.1,
+    "p90Abs": 6.96,
+    "maxAbs": 10.34,
+    "maxAt": [
+     405,
+     -170
+    ],
+    "signedAtMax": -10.34
+   }
+  },
+  "bathyDepthAtTerrainEdge": {
+   "nEdgeCells": 2333,
+   "fracWithBathy": 0.484,
+   "p10": 0.26,
+   "median": 0.5,
+   "p90": 0.78,
+   "p99": 2.14
+  }
+ },
+ "surveyedNodes": 74372
+}

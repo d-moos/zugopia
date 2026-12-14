@@ -1,6 +1,7 @@
 """
 Fetches the swisstopo swissTLM3D railway layer (TLM_EISENBAHN: true 3D track axes with
-KUNSTBAUTE bridge/tunnel attributes) for the v4 world and caches it as raw/tlm3d_eisenbahn_zug_v4.json.
+KUNSTBAUTE bridge/tunnel attributes) for the map picked with --region (default zug) and caches it as tlm3d_eisenbahn<tag>.json in its raw
+folder (fetch_v4_tlm_layer.py --all fetches the same layer for new maps).
 
 swissTLM3D is only published as one nationwide archive (~3.6 GB), so this reads the zip's
 central directory over HTTP range requests and downloads only the three TLM_EISENBAHN members (~10 MB).
@@ -13,14 +14,15 @@ import zipfile
 
 import requests
 
-RAW_DIR = os.path.join(os.path.dirname(__file__), "raw")
-OUT_JSON = os.path.join(RAW_DIR, "tlm3d_eisenbahn_zug_v4.json")
+import region
+
+OUT_JSON = region.tlm_file("eisenbahn")
 STAC_ITEMS = "https://data.geo.admin.ch/api/stac/v0.9/collections/ch.swisstopo.swisstlm3d/items"
 MEMBER = "TLM_OEV/swissTLM3D_TLM_EISENBAHN"
 
-# v4 world bounds in LV95 + 300 m margin so lines can be followed past the edge
-E_MIN, E_MAX = 2680500 - 300, 2683500 + 300
-N_MIN, N_MAX = 1221500 - 300, 1226000 + 300
+# world bounds in LV95 + 300 m margin so lines can be followed past the edge
+E_MIN, E_MAX = region.E_MIN - 300, region.E_MAX + 300
+N_MIN, N_MAX = region.N_MIN - 300, region.N_MAX + 300
 
 UA = {"User-Agent": "python-requests"}
 

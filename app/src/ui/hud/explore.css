@@ -72,6 +72,33 @@
   border-width: 2.5px;
 }
 
+/* ---- 1b. Map switcher ---------------------------------------------------------------------- */
+
+.hud-panel.hud-ex-maps {
+  position: absolute;
+  left: var(--hud-edge);
+  top: 88px;
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  pointer-events: auto;
+}
+.hud-ex-maps.hud-hidden { transform: translateY(-20px); }
+.hud-ex-map {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--hud-ink-2);
+  font: 700 14px var(--hud-font);
+  padding: 4px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.hud-ex-map:hover { background: var(--hud-paper-2); color: var(--hud-ink); }
+.hud-ex-map.hud-ex-map-on { background: var(--hud-ink); color: var(--hud-paper); cursor: default; }
+.hud-ex-map:focus-visible { outline: 3px solid var(--hud-gold); outline-offset: 1px; }
+
 /* ---- 2. Area title ------------------------------------------------------------------------- */
 
 .hud-ex-area {
@@ -358,6 +385,8 @@
     padding: 4px 12px 4px 4px;
     border-width: 2.5px;
   }
+  .hud-panel.hud-ex-maps { left: 10px; top: 58px; border-width: 2.5px; }
+  .hud-ex-map { font-size: 12.5px; padding: 3px 10px; }
   .hud-ex-badge { width: 30px; height: 30px; border-width: 2.5px; }
   .hud-ex-badge svg { width: 18px; height: 18px; }
   .hud-ex-loc-name { font-size: 15px; }

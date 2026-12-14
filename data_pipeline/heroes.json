@@ -1,0 +1,58 @@
+{
+  "_doc": [
+    "Heroes: buildings with hand-made extras. Key = EGID of the swissBUILDINGS3D object.",
+    "The building keeps its real surveyed shape and collider; build_v4_zug.py only works out WHERE the",
+    "extras go from that shape (manifest.heroes) and app/src/v3/layers/heroes.layer.ts draws them.",
+    "Key = EGID, or the object's gml:id where it has no EGID (list them: ZUGOPIA_DUMP_BUILDINGS=<file> python build_v4_zug.py --region <map>).",
+    "map = id of the map in regions.json the building is on (left out: zug).",
+    "landmark {id, name, short, blurb, kind, aliases} makes the hero a named place and fast-travel target of its map",
+    "(write_maps_index.py -> app/src/maps.json; position and arrival point come from the building).",
+    "No coordinates here. Extras:",
+    "  sign  {text, bg, fg}   board on the entrance wall (the wall under the building's canopy, else its longest street wall)",
+    "  rink  {}               outdoor ice sheet with boards under the canopy",
+    "  flags {count, colors}  flag poles in a row along the outer edge of the canopy",
+    "  banners {count, colors}   cloth banners hanging down the entrance wall",
+    "  towerFlag {count, colors} swallow-tailed pennant on the highest roof point(s), one per tower / ridge end",
+    "  clock {}               clock face on each side of the tower, just under its roof",
+    "  finial {kind}          gilded ornament on the very top: cock | cross | orb",
+    "  enter {interior}       door to content/interiors/<interior>.json in front of the entrance wall"
+  ],
+  "heroes": {
+    "190457708": {
+      "name": "EVZ Arena",
+      "extras": {
+        "sign": { "text": "EVZ", "bg": "#0b3d91", "fg": "#ffffff" },
+        "rink": {},
+        "flags": { "count": 6, "colors": ["#0b3d91", "#ffffff"] },
+        "enter": { "interior": "interior_evz_arena" }
+      }
+    },
+    "190140971": {"map": "seengen", "name": "Schloss Hallwyl", "landmark": {"id": "hallwyl", "name": "Schloss Hallwyl", "short": "Schloss Hallwyl", "kind": "castle", "blurb": "Moated castle on two islands in the Aabach, seat of the lords of Hallwyl since the 12th century."}, "extras": {"towerFlag": {"count": 1, "colors": ["#f2c230", "#16181d"]}, "banners": {"count": 2, "colors": ["#f2c230", "#16181d"]}}},
+    "190140968": {"map": "seengen", "name": "Schloss Hallwyl (front castle)", "extras": {"towerFlag": {"count": 1, "colors": ["#16181d", "#f2c230"]}, "banners": {"count": 2, "colors": ["#16181d", "#f2c230"]}}},
+    "190140973": {"map": "seengen", "name": "Schloss Hallwyl (west tower)", "extras": {"towerFlag": {"count": 1, "colors": ["#f2c230", "#16181d"]}}},
+    "190140975": {"map": "seengen", "name": "Schloss Hallwyl (east tower)", "extras": {"towerFlag": {"count": 1, "colors": ["#f2c230", "#16181d"]}}},
+    "190140888": {"map": "seengen", "name": "Kirche Seengen", "landmark": {"id": "seengen_dorf", "name": "Seengen Dorf & Kirche", "short": "Seengen", "kind": "town", "aliases": ["Seengen"], "blurb": "The village around its bright classicist church of 1821."}, "extras": {"clock": {}, "finial": {"kind": "cock"}}},
+    "596435": {"map": "seengen", "name": "Schloss Brestenberg", "landmark": {"id": "brestenberg", "name": "Schloss Brestenberg", "short": "Brestenberg", "kind": "castle", "aliases": ["Brestenberg"], "blurb": "Baroque manor of 1625 among the vineyards above the lake."}, "extras": {"towerFlag": {"count": 2, "colors": ["#c8102e", "#ffffff"]}, "banners": {"count": 2, "colors": ["#c8102e", "#ffffff"]}}},
+    "263097954": {"map": "lenzburg", "name": "Schloss Lenzburg", "landmark": {"id": "schloss_lenzburg", "name": "Schloss Lenzburg", "short": "Schloss", "kind": "castle", "aliases": ["Schloss Lenzburg", "Schlossberg"], "blurb": "Hilltop castle of the counts of Lenzburg, begun in the 11th century."}, "extras": {"towerFlag": {"count": 2, "colors": ["#1e4fa3", "#ffffff"]}, "banners": {"count": 3, "colors": ["#1e4fa3", "#ffffff"]}}},
+    "263097947": {"map": "lenzburg", "name": "Schloss Lenzburg (Landvogtei)", "extras": {"towerFlag": {"count": 1, "colors": ["#ffffff", "#1e4fa3"]}}},
+    "263097948": {"map": "lenzburg", "name": "Schloss Lenzburg (keep)", "extras": {"towerFlag": {"count": 1, "colors": ["#16181d", "#1e4fa3", "#ffffff"]}}},
+    "591557": {"map": "lenzburg", "name": "Schloss Lenzburg (Palas)", "extras": {"towerFlag": {"count": 1, "colors": ["#1e4fa3", "#ffffff"]}}},
+    "263018577": {"map": "lenzburg", "name": "Stadtkirche Lenzburg", "landmark": {"id": "altstadt", "name": "Lenzburg Altstadt & Stadtkirche", "short": "Altstadt", "kind": "town", "aliases": ["Altstadt"], "blurb": "The small walled old town below the castle hill, with its church tower."}, "extras": {"clock": {}, "finial": {"kind": "cock"}}},
+    "590657": {"map": "lenzburg", "name": "Rathaus Lenzburg", "landmark": {"id": "rathaus", "name": "Rathausgasse & Rathaus", "short": "Rathaus", "kind": "town", "blurb": "The baroque town hall on the main street of the old town."}, "extras": {"sign": {"text": "RATHAUS", "bg": "#f4efe2", "fg": "#1e4fa3"}, "banners": {"count": 3, "colors": ["#1e4fa3", "#ffffff"]}, "towerFlag": {"count": 1, "colors": ["#1e4fa3", "#ffffff"]}}},
+    "263073702": {"map": "lenzburg", "name": "Staufbergkirche", "landmark": {"id": "staufberg", "name": "Staufberg & Bergkirche", "short": "Staufberg", "kind": "mountain", "aliases": ["Staufberg"], "blurb": "Pilgrimage church on its vineyard hill, known for its 15th-century stained glass."}, "extras": {"clock": {}, "finial": {"kind": "cock"}}},
+    "263091667": {"map": "lenzburg", "name": "Kirche Herz Jesu", "extras": {"clock": {}, "finial": {"kind": "cross"}}},
+    "263020536": {"map": "lenzburg", "name": "JVA Lenzburg", "landmark": {"id": "jva", "name": "JVA Lenzburg (Fünfstern)", "short": "Fünfstern", "kind": "town", "blurb": "The star-shaped prison of 1864: five wings around a central hall."}, "extras": {"finial": {"kind": "orb"}}},
+    "191934615": {"name": "Pfarrkirche St. Martin, Baar", "landmark": {"id": "baar_dorf", "name": "Baar Dorf & St. Martin", "short": "Baar", "kind": "town", "aliases": ["Baar"], "blurb": "The centre of Baar around its parish church, a Romanesque tower under a baroque onion dome."}, "extras": {"clock": {}, "finial": {"kind": "cross"}}},
+    "310024": {"name": "Rathaus Baar", "extras": {"sign": {"text": "RATHAUS", "bg": "#f4efe2", "fg": "#1e6fc0"}, "banners": {"count": 3, "colors": ["#ffffff", "#1e6fc0"]}}},
+    "502206277": {"name": "Reformierte Kirche Baar", "extras": {"clock": {}, "finial": {"kind": "cock"}}},
+    "315012": {"name": "Höllgrotten", "landmark": {"id": "hoellgrotten", "name": "Höllgrotten", "short": "Höllgrotten", "kind": "mountain", "aliases": ["Höllgrotten", "Höll"], "blurb": "Dripstone caves in the wooded Lorze gorge, found in 1863 while quarrying tufa."}, "extras": {"sign": {"text": "HÖLLGROTTEN", "bg": "#3d2c1e", "fg": "#f6e7c1"}, "banners": {"count": 2, "colors": ["#ffffff", "#1e6fc0"]}}},
+    "191637851": {"name": "Kirche Allenwinden", "landmark": {"id": "allenwinden", "name": "Allenwinden", "short": "Allenwinden", "kind": "town", "blurb": "Village of Baar on the terrace above the Lorze gorge."}, "extras": {"clock": {}, "finial": {"kind": "cross"}}},
+    "191132572": {"name": "Kirche St. Matthias, Steinhausen", "landmark": {"id": "steinhausen_dorf", "name": "Steinhausen Dorf & St. Matthias", "short": "Steinhausen", "kind": "town", "aliases": ["Steinhausen"], "blurb": "The village centre of Steinhausen around the parish church of St. Matthias."}, "extras": {"clock": {}, "finial": {"kind": "cross"}}},
+    "317356": {"name": "Rathaus Steinhausen", "extras": {"sign": {"text": "RATHAUS", "bg": "#f4efe2", "fg": "#1e6fc0"}, "banners": {"count": 2, "colors": ["#ffffff", "#1e6fc0"]}}},
+    "317632": {"name": "Einkaufszentrum Zugerland", "extras": {"sign": {"text": "ZUGERLAND", "bg": "#ffffff", "fg": "#c8102e"}, "flags": {"count": 4, "colors": ["#c8102e", "#ffffff"]}}},
+    "311950": {"name": "Schloss St. Andreas, Cham", "landmark": {"id": "st_andreas", "name": "Schloss St. Andreas", "short": "St. Andreas", "kind": "castle", "aliases": ["St. Andreas"], "blurb": "Castle on its wooded hill by the lake at Cham."}, "extras": {"towerFlag": {"count": 1, "colors": ["#ffffff", "#1e6fc0"]}}},
+    "191176013": {"name": "Kloster Gubel", "landmark": {"id": "gubel", "name": "Kloster Gubel", "short": "Gubel", "kind": "mountain", "aliases": ["Gubel"], "blurb": "Convent on the Gubel hill above Menzingen, where the battle of 1531 was fought."}, "extras": {"finial": {"kind": "cross"}}},
+    "191719782": {"name": "Kirche Neuheim", "landmark": {"id": "neuheim", "name": "Neuheim", "short": "Neuheim", "kind": "town", "blurb": "Village on the moraine hills above the Lorze and the Sihl."}, "extras": {"clock": {}, "finial": {"kind": "cross"}}},
+    "502205262": {"name": "Kirche St. Verena, Risch", "landmark": {"id": "risch", "name": "Risch", "short": "Risch", "kind": "town", "blurb": "Lakeside village on the west shore with the parish church of St. Verena."}, "extras": {"clock": {}, "finial": {"kind": "cross"}}}
+  }
+}

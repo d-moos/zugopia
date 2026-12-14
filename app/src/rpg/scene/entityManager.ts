@@ -5,6 +5,7 @@ import { resolveNpcDialogueId, resolveNpcLocation } from "../core/conditions";
 import { resolveText } from "../core/i18n";
 import { useRpgStore, type NearbyPrompt } from "../core/store";
 import { buildChibiNpcModel, type BuiltNpcModel } from "./characterFactory";
+import { MAP } from "../../maps";
 
 interface OverworldNpcEntry {
   def: NpcDef;
@@ -89,7 +90,7 @@ export class RpgEntityManager {
   private buildDoorPortal(interior: InteriorDef): DoorPortalEntry {
     const group = new THREE.Group();
     const { x, z } = interior.overworldDoor;
-    const y = Math.max(0.3, this.sampler.sample(x, z));
+    const y = this.sampler.standY(x, z, 0.3);
 
     const matGlow = new THREE.MeshBasicMaterial({
       color: interior.style === "zytturm" ? "#60a5fa" : "#fbbf24",
@@ -141,7 +142,7 @@ export class RpgEntityManager {
     for (const entry of this.overworldNpcs.values()) {
       const loc = resolveNpcLocation(entry.def, evalSnap);
       if (loc && loc.kind === "overworld") {
-        const y = Math.max(0.3, this.sampler.sample(loc.x, loc.z));
+        const y = this.sampler.standY(loc.x, loc.z, 0.3);
         entry.pos.set(loc.x, y, loc.z);
         entry.model.root.position.copy(entry.pos);
         entry.model.root.rotation.y = loc.yaw;
@@ -245,7 +246,7 @@ export class RpgEntityManager {
       const stage = qDef?.stages.find((st) => st.id === qState.stageId);
       const obj = stage?.objectives.find((o) => !qState.completedObjectives.includes(o.id) && o.markerPos);
       if (obj?.markerPos) {
-        const my = Math.max(0.3, this.sampler.sample(obj.markerPos.x, obj.markerPos.z));
+        const my = this.sampler.standY(obj.markerPos.x, obj.markerPos.z, 0.3);
         this.questBeaconGroup.position.set(obj.markerPos.x, my + 0.15, obj.markerPos.z);
         this.questBeaconRing.scale.setScalar(1 + Math.sin(elapsed * 3.2) * 0.12);
         this.questBeaconGroup.visible = true;
@@ -289,7 +290,7 @@ export class RpgEntityManager {
       bestPrompt = {
         kind: "exit",
         id: "exit",
-        label: "Exit to City of Zug",
+        label: `Exit to ${MAP.label}`,
         x: exitPos.x,
         z: exitPos.z,
       };

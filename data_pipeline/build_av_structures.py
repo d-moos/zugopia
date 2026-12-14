@@ -7,15 +7,18 @@ import numpy as np
 from shapely.geometry import Polygon, MultiPolygon, LineString
 from shapely.ops import unary_union
 
-RAW_DIR = os.path.join(os.path.dirname(__file__), "raw")
-AV_DIR = os.path.join(RAW_DIR, "av_zug_v4")
-OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "app", "public", "data", "v4")
+import region as R
 
-ORIGIN_E = 2682000.0
-ORIGIN_N = 1224000.0
+# the map being built (--region, see region.py)
+RAW_DIR = R.RAW_DIR
+AV_DIR = R.AV_DIR
+OUT_DIR = R.OUT_DIR
+
+ORIGIN_E = R.ORIGIN_E
+ORIGIN_N = R.ORIGIN_N
 MAX_WALL_COLLIDER_WIDTH = 2.5  # mean width (2*area/perimeter) above which a 'Mauer' is a walkable terrace
-MIN_X, MAX_X = -1500.0, 1500.0
-MIN_Z, MAX_Z = -2000.0, 2500.0
+MIN_X, MAX_X = R.MIN_X, R.MAX_X
+MIN_Z, MAX_Z = R.MIN_Z, R.MAX_Z
 
 
 def lv95_to_local(e: float, n: float):
@@ -466,7 +469,7 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
                     elif art == "wichtige_Treppe":
                         if pg.area < 2.4 or pg.area > 420.0:
                             continue
-                        if sample_h(cx, cz) < 0.35:
+                        if R.LAKE_FLOOR < sample_h(cx, cz) < 0.35:
                             continue
                         passage_outlines.append(pg)
                         if build_staircase_mesh(stair_treads, wall_sides, pg, sample_h):
@@ -587,7 +590,7 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
 
     total_tris = (len(wall_sides) + len(wall_caps) + len(stair_treads) + len(pier_wood)) // 9
     print(
-        f"[av_sosf] baked {cnt_wall} retaining walls, {cnt_stair} 3D staircases, {cnt_pier} Lake Zug piers "
+        f"[av_sosf] baked {cnt_wall} retaining walls, {cnt_stair} 3D staircases, {cnt_pier} lake piers "
         f"({len(pier_posts)//3} mooring posts), {cnt_bridge} footbridges "
         f"({cnt_bridge_dup} left to the surveyed road/foot/rail bridge decks) -> {total_tris:,} tris ({os.path.getsize(out_bin)/1024:.1f} KB)"
     )

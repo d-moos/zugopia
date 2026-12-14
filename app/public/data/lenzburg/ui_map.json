@@ -1,0 +1,11 @@
+{
+  "image": "ui_map.png",
+  "width": 1400,
+  "height": 1200,
+  "metersPerPixel": 2.5,
+  "minX": -2000.0,
+  "maxX": 1500.0,
+  "minZ": -1500.0,
+  "maxZ": 1500.0,
+  "northUp": true
+}

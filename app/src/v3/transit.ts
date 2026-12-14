@@ -1,6 +1,9 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { GlobalTerrainSampler, TransitStop, WorldManifest } from "./types";
 import { buildRoadBridges, RailGirders } from "./bridges";
+import { splitInstancedByCell, splitMeshByCell } from "./cellSplit";
+import { MAP } from "../maps";
 
 export interface TransitSystem {
   group: THREE.Group;
@@ -248,11 +251,11 @@ export function buildTransitSystem(
       sInst.setMatrixAt(i, dummy.matrix);
     });
     sInst.instanceMatrix.needsUpdate = true;
-    group.add(sInst);
+    group.add(splitInstancedByCell(sInst));
   }
 
   const girderMesh = girders.mesh();
-  if (girderMesh) group.add(girderMesh);
+  if (girderMesh) group.add(splitMeshByCell(girderMesh));
 
   if (pierTransforms.length > 0) {
     const pGeo = new THREE.BoxGeometry(3.2, 7.5, 1.6);
@@ -307,7 +310,7 @@ export function buildTransitSystem(
     roofInst.castShadow = true;
 
     busStops.forEach((s, i) => {
-      const sy = Math.max(0.4, sampler.sample(s.x, s.z));
+      const sy = sampler.standY(s.x, s.z, 0.4);
       // Offset 2.6m to the side of the road centerline so shelters sit neatly on the sidewalk!
       const sideX = -Math.cos(s.yaw) * 2.6;
       const sideZ = Math.sin(s.yaw) * 2.6;
@@ -332,7 +335,7 @@ export function buildTransitSystem(
 
   // 2c. Zugerbergbahn Funicular Boarding Canopies aligned BESIDE the track (never blocking rails or player!)
   for (const s of funStops) {
-    const sy = Math.max(0.4, sampler.sample(s.x, s.z));
+    const sy = sampler.standY(s.x, s.z, 0.4);
     const fg = new THREE.Group();
     const sideX = -Math.cos(s.yaw) * 4.2;
     const sideZ = Math.sin(s.yaw) * 4.2;
@@ -366,161 +369,44 @@ export function buildTransitSystem(
     group.add(fg);
   }
 
-  // 2e. Open-Frame Glass & Steel Zug Bahnhof Hall + Platform Canopies (replaces solid CityGML blocks!)
+  // Station buildings and platform roofs are real surveyed geometry in the chunk files
+  // (build_v4_zug.py); manifest.stationCanopies only lists the boxes of roofs over the tracks.
+  const stationRoofs = manifest.stationCanopies || [];
   const steelMat = new THREE.MeshStandardMaterial({ color: "#364654", roughness: 0.36, metalness: 0.62 });
-  const canopyGlassMat = new THREE.MeshStandardMaterial({
-    color: "#bfe9ff",
-    roughness: 0.14,
-    metalness: 0.18,
-    transparent: true,
-    opacity: 0.32,
-    depthWrite: false,
-  });
-  const turrellGlowMat = new THREE.MeshStandardMaterial({
-    color: "#ffd6c9",
-    emissive: "#ff7c5c",
-    emissiveIntensity: 0.55,
-    roughness: 0.25,
-    transparent: true,
-    opacity: 0.72,
-  });
-  const concretePlatMat = new THREE.MeshStandardMaterial({ color: "#ded9cf", roughness: 0.76 });
 
-  for (const c of manifest.stationCanopies || []) {
-    const cx = 0.5 * (c.minX + c.maxX);
-    const cz = 0.5 * (c.minZ + c.maxZ);
-    const w = Math.max(6, c.maxX - c.minX);
-    const d = Math.max(6, c.maxZ - c.minZ);
-    const baseY = Math.max(0.45, sampler.sample(cx, cz));
-    const clearH = Math.max(5.8, Math.min(11.5, c.roofY - baseY));
-    const roofY = baseY + clearH;
-
-    const cg = new THREE.Group();
-    if (c.kind === "bahnhof_hall") {
-      // Iconic Zug Bahnhof Overarching Glass & Steel Concourse (tracks & trains visible cleanly underneath!)
-      const hallW = Math.min(w, 68);
-      const hallD = Math.min(d, 168);
-
-      const glassDeck = new THREE.Mesh(new THREE.BoxGeometry(hallW, 0.22, hallD), canopyGlassMat);
-      glassDeck.position.set(cx, roofY, cz);
-      cg.add(glassDeck);
-
-      // Transverse steel roof trusses & perimeter columns batched into 2 InstancedMeshes (cuts ~180 draw calls -> 2!)
-      const trussCount = Math.max(4, Math.floor(hallD / 14));
-      const beamGeo = new THREE.BoxGeometry(hallW + 1.2, 0.52, 0.62);
-      const beamInst = new THREE.InstancedMesh(beamGeo, steelMat, trussCount + 1);
-      beamInst.castShadow = true;
-
-      const colSpecs: { x: number; y: number; z: number; h: number }[] = [];
-      for (let ti = 0; ti <= trussCount; ti++) {
-        const tz = cz - hallD * 0.5 + (ti / trussCount) * hallD;
-        dummy.position.set(cx, roofY + 0.26, tz);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        beamInst.setMatrixAt(ti, dummy.matrix);
-
-        if (ti % 2 === 0) {
-          for (const sx of [-1, 1]) {
-            const px = cx + sx * (hallW * 0.5 - 0.8);
-            const py = Math.max(0.45, sampler.sample(px, tz));
-            colSpecs.push({ x: px, y: py, z: tz, h: Math.max(2.0, roofY - py) });
-          }
-        }
-      }
-      beamInst.instanceMatrix.needsUpdate = true;
-      beamInst.computeBoundingSphere();
-      cg.add(beamInst);
-
-      if (colSpecs.length > 0) {
-        const unitColGeo = new THREE.CylinderGeometry(0.32, 0.38, 1.0, 8);
-        const colInst = new THREE.InstancedMesh(unitColGeo, steelMat, colSpecs.length);
-        colInst.castShadow = true;
-        colSpecs.forEach((cs, idx) => {
-          dummy.position.set(cs.x, cs.y + cs.h * 0.5, cs.z);
-          dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(1, cs.h, 1);
-          dummy.updateMatrix();
-          colInst.setMatrixAt(idx, dummy.matrix);
-        });
-        colInst.instanceMatrix.needsUpdate = true;
-        colInst.computeBoundingSphere();
-        cg.add(colInst);
-      }
-
-      // Longitudinal roof edge beams + James Turrell warm coral-sunset translucent light frieze!
-      for (const sx of [-1, 1]) {
-        const edgeX = cx + sx * (hallW * 0.5);
-        const longBeam = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.75, hallD + 1.2), steelMat);
-        longBeam.position.set(edgeX, roofY + 0.25, cz);
-        cg.add(longBeam);
-
-        const frieze = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.35, hallD), turrellGlowMat);
-        frieze.position.set(edgeX + sx * 0.2, roofY - 0.72, cz);
-        cg.add(frieze);
-      }
-
-      // Platform decks under the hall come from layers/tlmPerrons.layer.ts (surveyed outlines).
-
-      // Iconic SBB Bahnhof Entrance Signboard & Swiss Station Clock facing Bahnhofplatz (east side)!
-      const eastX = cx + hallW * 0.5 + 0.55;
-      const signBoard = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.8, 12.5), blueTransitMat);
-      signBoard.position.set(eastX, roofY + 1.1, cz + 14);
-      const sbbBadge = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.5, 2.4), redSbbMat);
-      sbbBadge.position.set(eastX + 0.05, roofY + 1.1, cz + 18.8);
-      const clockFace = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.15, 1.15, 0.35, 18),
-        new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: "#fff6dc", emissiveIntensity: 0.45 })
-      );
-      clockFace.rotation.z = Math.PI / 2;
-      clockFace.position.set(eastX + 0.22, roofY + 1.1, cz + 6.0);
-      cg.add(signBoard, sbbBadge, clockFace);
-    } else {
-      // Skip small secondary canopies here -> we batch them into 2 global InstancedMeshes right below!
-    }
-    group.add(cg);
-  }
-
-  // Batch all 28 secondary open-air canopies into 3 InstancedMeshes (saves ~170 draw calls!)
-  const secCanopies = (manifest.stationCanopies || []).filter((c) => c.kind !== "bahnhof_hall");
-  if (secCanopies.length > 0) {
-    const unitGlassGeo = new THREE.BoxGeometry(1, 0.2, 1);
-    const glassInst = new THREE.InstancedMesh(unitGlassGeo, canopyGlassMat, secCanopies.length);
-    const unitColGeo = new THREE.CylinderGeometry(0.18, 0.22, 1, 7);
-    const colInst = new THREE.InstancedMesh(unitColGeo, steelMat, secCanopies.length * 4);
-    let ci = 0;
-    secCanopies.forEach((c, idx) => {
-      const cx = 0.5 * (c.minX + c.maxX);
-      const cz = 0.5 * (c.minZ + c.maxZ);
-      const w = Math.max(4, c.maxX - c.minX);
-      const d = Math.max(4, c.maxZ - c.minZ);
-      const baseY = Math.max(0.45, sampler.sample(cx, cz));
-      const roofY = baseY + Math.max(4.5, Math.min(9.5, c.roofY - baseY));
-
-      dummy.position.set(cx, roofY, cz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(w, 1, d);
-      dummy.updateMatrix();
-      glassInst.setMatrixAt(idx, dummy.matrix);
-
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const px = cx + sx * (w * 0.44);
-          const pz = cz + sz * (d * 0.44);
-          const py = Math.max(0.45, sampler.sample(px, pz));
-          const ch = Math.max(2.5, roofY - py);
-          dummy.position.set(px, py + ch * 0.5, pz);
-          dummy.scale.set(1, ch, 1);
-          dummy.updateMatrix();
-          colInst.setMatrixAt(ci++, dummy.matrix);
-        }
-      }
-    });
-    glassInst.instanceMatrix.needsUpdate = true;
-    colInst.instanceMatrix.needsUpdate = true;
-    glassInst.computeBoundingSphere();
-    colInst.computeBoundingSphere();
-    group.add(glassInst, colInst);
+  // Station sign, SBB badge and station clock on the street front of every station building
+  const clockFaceMat = new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: "#fff6dc", emissiveIntensity: 0.45 });
+  const clockHandMat = new THREE.MeshStandardMaterial({ color: "#16181c", roughness: 0.5 });
+  for (const f of manifest.stationFronts || []) {
+    const sg = new THREE.Group();
+    sg.name = "station-front-sign";
+    sg.position.set(f.x, f.y, f.z);
+    sg.rotation.y = f.yaw; // local +z points out of the wall
+    const boardW = Math.max(5, Math.min(12.5, f.len * 0.45));
+    const board = new THREE.Mesh(new THREE.BoxGeometry(boardW, 1.7, 0.3), blueTransitMat);
+    board.name = "station-sign-board";
+    const badge = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.45, 0.36), redSbbMat);
+    badge.name = "station-sbb-badge";
+    badge.position.set(-boardW * 0.5 + 1.5, 0, 0.02);
+    const clockX = boardW * 0.5 + 1.9;
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 0.3, 24), steelMat);
+    rim.name = "station-clock";
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(clockX, 0, 0);
+    const face = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.34, 24), clockFaceMat);
+    face.name = "station-clock";
+    face.rotation.x = Math.PI / 2;
+    face.position.set(clockX, 0, 0.02);
+    const hourHand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.62, 0.06), clockHandMat);
+    hourHand.position.set(clockX - 0.2, 0.2, 0.2);
+    hourHand.rotation.z = 0.9;
+    const minuteHand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.92, 0.06), clockHandMat);
+    minuteHand.position.set(clockX, 0.4, 0.2);
+    const secondDot = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.08, 12), redSbbMat);
+    secondDot.rotation.x = Math.PI / 2;
+    secondDot.position.set(clockX + 0.45, -0.3, 0.21);
+    sg.add(board, badge, rim, face, hourHand, minuteHand, secondDot);
+    group.add(sg);
   }
 
   // 2f. Overhead Swiss SBB Catenary Gantry Portals spaced neatly along the main SBB corridor!
@@ -531,8 +417,8 @@ export function buildTransitSystem(
     const gantryTransforms: { x: number; y: number; z: number; yaw: number }[] = [];
     for (let d = 35; d < gantryPath.totalLength - 35; d += 56) {
       gantryPath.sampleAtDist(d, gantryPos, gantryDir);
-      // Skip gantries inside the Zug Bahnhof glass hall where roof trusses carry the wires
-      if (gantryPos.x > -440 && gantryPos.x < -330 && gantryPos.z > -1435 && gantryPos.z < -1250) continue;
+      // No gantry under a station roof: the roof carries the wires there
+      if (stationRoofs.some((c) => gantryPos.x > c.minX && gantryPos.x < c.maxX && gantryPos.z > c.minZ && gantryPos.z < c.maxZ)) continue;
       gantryTransforms.push({
         x: gantryPos.x,
         y: gantryPos.y,
@@ -623,6 +509,12 @@ export function buildTransitSystem(
   const portalStoneMat = new THREE.MeshStandardMaterial({ color: "#c9c1b2", roughness: 0.76 });
   const portalTrimMat = new THREE.MeshStandardMaterial({ color: "#e5dfd2", roughness: 0.65 });
   const portalDarkMat = new THREE.MeshStandardMaterial({ color: "#12161c", roughness: 0.95 });
+  const underpassConcreteMat = new THREE.MeshStandardMaterial({ color: "#bdb8ad", roughness: 0.82 });
+  const underpassTrimMat = new THREE.MeshStandardMaterial({ color: "#dcd7cb", roughness: 0.7 });
+  const underpassRailMat = new THREE.MeshStandardMaterial({ color: "#4a5560", roughness: 0.5, metalness: 0.4 });
+  // Ground cover (m) below which a road portal is a flat-topped underpass mouth, not a tunnel headwall
+  const UNDERPASS_MAX_COVER = 6.5;
+  const underpassParts = { concrete: [], trim: [], rail: [], dark: [] } as Record<string, THREE.BufferGeometry[]>;
 
   for (const tp of manifest.tunnelPortals || []) {
     const pg = new THREE.Group();
@@ -632,6 +524,78 @@ export function buildTransitSystem(
     pg.rotation.y = tp.yaw;
 
     const isRail = tp.kind === "rail";
+    pg.name = isRail ? "rail-tunnel-portal" : "road-underpass-portal";
+
+    // Road underpasses lie a few metres under a street: a mountain headwall would tower over it.
+    // Their mouth is sized from the ground actually lying over the bore (+z is into the bore).
+    const sinY = Math.sin(tp.yaw);
+    const cosY = Math.cos(tp.yaw);
+    const groundAt = (side: number, into: number) =>
+      sampler.sample(tp.x + side * cosY + into * sinY, tp.z - side * sinY + into * cosY) - py;
+    let cover = 0;
+    for (let d = 4; d <= 16; d += 2) cover = Math.max(cover, groundAt(0, d));
+    if (!isRail && cover < UNDERPASS_MAX_COVER) {
+      const top = Math.max(2.6, cover) + 0.04;
+      const openW = Math.max(2.6, (tp.w ?? 4.6) - 1.0);
+      const openH = Math.max(2.1, Math.min(openW < 4.2 ? 2.7 : 4.4, top - 0.45));
+      const jambW = 0.8;
+      const outerW = openW + jambW * 2;
+      // Where the ground climbs slowly (road running into an embankment) the mouth is set back into the
+      // slope, as far as the ground stays under a quarter of the opening: no long box out in the open.
+      let off = 0;
+      for (let d = 0.5; d <= 10; d += 0.5) {
+        if (groundAt(0, d) > openH * 0.25) break;
+        off = d;
+      }
+      // The box runs in until the ground has risen to the street: the slope in between is hidden under it.
+      let len = 16 - off;
+      for (let d = off + 2; d <= 16; d += 1) {
+        if (groundAt(0, d) >= top - 0.3) {
+          len = d + 1.5 - off;
+          break;
+        }
+      }
+      pg.position.set(tp.x + off * sinY, py, tp.z + off * cosY);
+      pg.updateMatrix();
+      const box = (w: number, h: number, l: number, x: number, y: number, z: number, parts: THREE.BufferGeometry[]) => {
+        const g = new THREE.BoxGeometry(w, h, l);
+        g.translate(x, y, z);
+        g.applyMatrix4(pg.matrix);
+        parts.push(g);
+      };
+      for (const sx of [-1, 1]) {
+        box(jambW, top + 0.5, len, sx * (openW + jambW) * 0.5, (top - 0.5) * 0.5, len * 0.5, underpassParts.concrete);
+      }
+      box(outerW, top - openH, len, 0, (top + openH) * 0.5, len * 0.5, underpassParts.concrete);
+      box(outerW + 0.24, 0.3, 0.3, 0, top - 0.15, -0.03, underpassParts.trim); // fascia over the mouth
+      box(openW, openH, len - 0.5, 0, openH * 0.5, 0.5 + (len - 0.5) * 0.5, underpassParts.dark);
+
+      // Railing along every edge that stands proud of the ground
+      const rail = (xa: number, za: number, xb: number, zb: number) => {
+        const l = Math.hypot(xb - xa, zb - za);
+        if (l < 0.8) return;
+        const alongX = Math.abs(xb - xa) > Math.abs(zb - za);
+        box(alongX ? l : 0.06, 0.06, alongX ? 0.06 : l, (xa + xb) * 0.5, top + 1.0, (za + zb) * 0.5, underpassParts.rail);
+        box(alongX ? l : 0.04, 0.04, alongX ? 0.04 : l, (xa + xb) * 0.5, top + 0.55, (za + zb) * 0.5, underpassParts.rail);
+        const n = Math.max(1, Math.round(l / 1.6));
+        for (let i = 0; i <= n; i++) {
+          const t = i / n;
+          box(0.06, 1.0, 0.06, xa + (xb - xa) * t, top + 0.5, za + (zb - za) * t, underpassParts.rail);
+        }
+      };
+      const edge = outerW * 0.5 - 0.08;
+      rail(-edge, 0.06, edge, 0.06);
+      for (const sx of [-1, 1]) {
+        let proud = 0;
+        for (let d = 1; d <= len; d += 1) {
+          if (groundAt(sx * (outerW * 0.5 + 0.5), off + d) > top - 0.5) break;
+          proud = d;
+        }
+        rail(sx * edge, 0.06, sx * edge, Math.min(len, proud + 0.5));
+      }
+      continue;
+    }
+
     const boreW = tp.w ?? (isRail ? 5.6 : 6.4);
     const boreH = isRail ? 5.4 : boreW < 4.5 ? 3.0 : 4.8;
 
@@ -678,11 +642,30 @@ export function buildTransitSystem(
     group.add(pg);
   }
 
+  // One mesh per material for all underpass mouths
+  for (const [key, mat] of [
+    ["concrete", underpassConcreteMat],
+    ["trim", underpassTrimMat],
+    ["rail", underpassRailMat],
+    ["dark", portalDarkMat],
+  ] as [string, THREE.Material][]) {
+    const parts = underpassParts[key];
+    if (parts.length === 0) continue;
+    const geo = mergeGeometries(parts);
+    for (const g of parts) g.dispose();
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = "road-underpass-portal";
+    mesh.castShadow = key === "concrete";
+    mesh.receiveShadow = key !== "dark";
+    group.add(mesh);
+  }
+
   // 2d. Official SGZ Lake Zug Ship Docks
   for (const s of shipStops) {
     let shoreX = s.x;
     for (let x = s.x + 40; x >= s.x - 90; x -= 2) {
-      if (sampler.sample(x, s.z) < 0.35) {
+      if (sampler.isLakeAt(x, s.z, 0.3499)) {
         shoreX = x;
         break;
       }
@@ -731,7 +714,7 @@ export function buildTransitSystem(
     const colBus = new THREE.Color("#ffd22e");
 
     allStops.forEach((s, i) => {
-      const sy = Math.max(0.4, sampler.sample(s.x, s.z));
+      const sy = sampler.standY(s.x, s.z, 0.4);
       const sc = s.mode === "bus" ? 0.62 : 1.05;
       const sideX = s.mode === "ship" ? 0 : -Math.cos(s.yaw) * 3.2;
       const sideZ = s.mode === "ship" ? 0 : Math.sin(s.yaw) * 3.2;
@@ -935,14 +918,10 @@ export function buildTransitSystem(
 
   // SGZ Lake Zug Passenger Steamers:
   // 1) 'MS Zug' gliding smoothly 17m offshore right across the center foreground Lake Zug water at Seepromenade!
-  const harborPromenadeRoute: [number, number, number][] = [
-    [-522, 0.24, -600],
-    [-512, 0.24, -580],
-    [-504, 0.24, -564],
-  ];
-  const msZugHarborPath = new ExactTrackPath(harborPromenadeRoute, 0.04);
-  const msZugShip = buildLakeSteamer();
-  group.add(msZugShip);
+  const harborPromenadeRoute: [number, number, number][] = (MAP.ambience?.harborShip ?? []).map(([x, z]) => [x, 0.24, z]);
+  const msZugHarborPath = harborPromenadeRoute.length >= 2 ? new ExactTrackPath(harborPromenadeRoute, 0.04) : null;
+  const msZugShip = msZugHarborPath ? buildLakeSteamer() : null;
+  if (msZugShip) group.add(msZugShip);
 
   // 2) 'MS Rigi' cruising the full official BAV SGZ Bahnhofsteg -> Landsgemeindeplatz -> Oberwil route!
   const fullShipPath = manifest.shipRoute && manifest.shipRoute.length >= 2
@@ -1006,7 +985,7 @@ export function buildTransitSystem(
       }
 
       // MS Zug gliding smoothly past Landsgemeindeplatz / Seepromenade pier!
-      if (msZugHarborPath.totalLength > 20) {
+      if (msZugShip && msZugHarborPath && msZugHarborPath.totalLength > 20) {
         const ph = elapsed * 0.08 + 1.15; // starts right off Landsgemeindeplatz pier!
         const dist = (0.5 - 0.5 * Math.cos(ph)) * msZugHarborPath.totalLength;
         const fwd = Math.sin(ph) >= 0;

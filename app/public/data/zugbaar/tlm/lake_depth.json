@@ -1,0 +1,184 @@
+{
+ "source": "swisstopo swissBATHY3D (swissbathy3d_zugersee, 1 m ESRI ASCII, LV95/LN02)",
+ "cols": 651,
+ "rows": 1213,
+ "step": 8.0,
+ "minX": -5200.0,
+ "minZ": -2700.0,
+ "lakeLevel": 413.72,
+ "encoding": "uint16 LE; 0 = no data; depth_m = v / 100 - 10 (below lake level)",
+ "depthOffset": -10.0,
+ "depthScale": 0.01,
+ "deepestInWorld": {
+  "zMasl": 231.78,
+  "depth": 181.94,
+  "local": [
+   -1877.5,
+   5499.5
+  ],
+  "lv95": [
+   2680122.5,
+   1218500.5
+  ]
+ },
+ "deepestInBakeBox": 198.04,
+ "datumChecks": {
+  "bathyAtTlmShore": {
+   "n": 29204,
+   "median": 413.77,
+   "p10": 413.18,
+   "p90": 414.68
+  },
+  "bathyMinusAlti": {
+   "nOverlap": 6174914,
+   "nDryShoreStrip": 125700,
+   "median": -0.04,
+   "mad": 0.06
+  },
+  "altiOverOpenWater": {
+   "n": 5857598,
+   "median": 413.72,
+   "p1": 413.72,
+   "p99": 413.73
+  }
+ },
+ "shorelineVsTerrain": {
+  "nPoints": 23983,
+  "fracTerrainLandOverSurvey": 0.081,
+  "fracTerrainWaterOverSurvey": 0.215,
+  "medianSigned": 0.0,
+  "medianAbs": 0.0,
+  "p90Abs": 2.0,
+  "p99Abs": 9.93,
+  "maxAbs": 20.6,
+  "worst": [
+   {
+    "at": [
+     -3921,
+     -1903
+    ],
+    "offset": -20.6
+   },
+   {
+    "at": [
+     -4500,
+     253
+    ],
+    "offset": -16.9
+   },
+   {
+    "at": [
+     -2188,
+     -1706
+    ],
+    "offset": -16.1
+   },
+   {
+    "at": [
+     -3425,
+     -2088
+    ],
+    "offset": -13.6
+   },
+   {
+    "at": [
+     -3364,
+     -2159
+    ],
+    "offset": -13.6
+   },
+   {
+    "at": [
+     -2917,
+     -1554
+    ],
+    "offset": -13.4
+   },
+   {
+    "at": [
+     -2684,
+     -1713
+    ],
+    "offset": -12.8
+   },
+   {
+    "at": [
+     -3342,
+     5311
+    ],
+    "offset": -11.4
+   }
+  ],
+  "shipStops150m": {
+   "Cham (See)": {
+    "n": 667,
+    "medianSigned": 0.0,
+    "medianAbs": 0.0,
+    "p90Abs": 0.86,
+    "maxAbs": 6.56,
+    "maxAt": [
+     -4424,
+     -1883
+    ],
+    "signedAtMax": -6.56
+   },
+   "Risch (See)": {
+    "n": 313,
+    "medianSigned": 0.0,
+    "medianAbs": 0.0,
+    "p90Abs": 2.42,
+    "maxAbs": 5.8,
+    "maxAt": [
+     -3904,
+     3192
+    ],
+    "signedAtMax": -5.8
+   },
+   "Oberwil bei Zug (See)": {
+    "n": 355,
+    "medianSigned": 0.0,
+    "medianAbs": 0.0,
+    "p90Abs": 1.59,
+    "maxAbs": 4.98,
+    "maxAt": [
+     -995,
+     1447
+    ],
+    "signedAtMax": -4.98
+   },
+   "Zug Landsgemeindeplatz (See)": {
+    "n": 386,
+    "medianSigned": 0.0,
+    "medianAbs": 0.0,
+    "p90Abs": 1.29,
+    "maxAbs": 2.19,
+    "maxAt": [
+     -456,
+     -487
+    ],
+    "signedAtMax": 2.19
+   },
+   "Zug Bahnhofsteg (See)": {
+    "n": 376,
+    "medianSigned": 0.0,
+    "medianAbs": 0.0,
+    "p90Abs": 0.51,
+    "maxAbs": 1.77,
+    "maxAt": [
+     -556,
+     -928
+    ],
+    "signedAtMax": 1.77
+   }
+  },
+  "bathyDepthAtTerrainEdge": {
+   "nEdgeCells": 5715,
+   "fracWithBathy": 0.911,
+   "p10": -0.36,
+   "median": 0.27,
+   "p90": 1.24,
+   "p99": 4.44
+  }
+ },
+ "surveyedNodes": 430424
+}

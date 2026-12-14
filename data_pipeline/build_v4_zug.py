@@ -15,25 +15,24 @@ from shapely.geometry import Polygon, Point, LineString, box as shp_box
 from shapely.ops import unary_union, polygonize, split as shp_split
 from shapely.strtree import STRtree
 from shapely import constrained_delaunay_triangles
+import region as R
 from build_av_structures import build_av_structures, push_quad, subdivide_ring
 
-RAW_DIR = os.path.join(os.path.dirname(__file__), "raw")
-OUT_DIR = os.path.join(os.path.dirname(__file__), "..", "app", "public", "data", "v4")
-CHUNK_DIR = os.path.join(OUT_DIR, "chunks")
+# The map being built (python build_v4_zug.py --region <id>, default zug): world box, raw data and
+# output folder all come from regions.json through region.py. Nothing below names a place.
+RAW_DIR = R.RAW_DIR
+OUT_DIR = R.OUT_DIR
+CHUNK_DIR = R.CHUNK_DIR
 os.makedirs(CHUNK_DIR, exist_ok=True)
 
-# Focused High-Density City of Zug + Lake Zug + Oberwil + Top of Zugerberg!
-# 3.0 km x 4.5 km -> 6 x 9 = 54 tight 500m x 500m chunks
-E_MIN, E_MAX = 2680500.0, 2683500.0
-N_MIN, N_MAX = 1221500.0, 1226000.0
-ORIGIN_E = 2682000.0
-ORIGIN_N = 1224000.0
-MIN_X, MAX_X = E_MIN - ORIGIN_E, E_MAX - ORIGIN_E  # -1500 .. +1500
-MIN_Z, MAX_Z = -(N_MAX - ORIGIN_N), -(N_MIN - ORIGIN_N)  # -2000 .. +2500
-CHUNK_SIZE = 500.0
-
-CX_RANGE = range(-3, 3)  # -3..+2 (6 cols)
-CZ_RANGE = range(-4, 5)  # -4..+4 (9 rows)
+E_MIN, E_MAX, N_MIN, N_MAX = R.E_MIN, R.E_MAX, R.N_MIN, R.N_MAX
+ORIGIN_E, ORIGIN_N = R.ORIGIN_E, R.ORIGIN_N
+MIN_X, MAX_X, MIN_Z, MAX_Z = R.MIN_X, R.MAX_X, R.MIN_Z, R.MAX_Z
+CHUNK_SIZE = R.CHUNK_SIZE
+CX_RANGE, CZ_RANGE = R.CX_RANGE, R.CZ_RANGE  # 500 m chunks covering the world box
+# Height (local y) of the mountain line: above it meadows are sub-alpine pasture (spruce groups, timber
+# chalets, gravel trails, split-rail fences). inf on a map without 'mountainY' in regions.json.
+MOUNTAIN_Y = R.MOUNTAIN_Y
 
 
 def wgs84_to_lv95(lat: float, lon: float):
@@ -72,17 +71,18 @@ def tile_xy_to_wgs84(z: int, x: int, y: int, px: float, py: float, extent: int =
 def chunk_of(lx: float, lz: float):
     cx = int(math.floor(lx / CHUNK_SIZE))
     cz = int(math.floor(lz / CHUNK_SIZE))
-    if cx < -3 or cx > 2 or cz < -4 or cz > 4:
+    if cx not in CX_RANGE or cz not in CZ_RANGE:
         return None
     return (cx, cz)
 
 
 def load_raw_4m_dem():
-    """Stitch swissALTI3D 2m tiles into a crisp 4m (751x1126) heightmap."""
+    """Stitch swissALTI3D 2m tiles into a crisp 4m heightmap; y = 0 is the lake surface (or, on a
+    map without a lake, 2 m below the lowest ground, so nothing is ever under water)."""
     alti_dir = os.path.join(RAW_DIR, "swissalti3d")
     step = 4.0
-    cols = int(round((E_MAX - E_MIN) / step)) + 1  # 751
-    rows = int(round((N_MAX - N_MIN) / step)) + 1  # 1126
+    cols = int(round((E_MAX - E_MIN) / step)) + 1  # Zug: 751
+    rows = int(round((N_MAX - N_MIN) / step)) + 1  # Zug: 1126
 
     grid = np.zeros((rows, cols), dtype=np.float64)
     counts = np.zeros((rows, cols), dtype=np.int32)
@@ -90,11 +90,11 @@ def load_raw_4m_dem():
     xyz_files = sorted(glob.glob(os.path.join(alti_dir, "*.xyz")))
     loaded_tiles = 0
     for path in xyz_files:
-        # Quick tile-name filter: only read tiles overlapping E=[2680..2683], N=[1221..1225]
+        # Quick tile-name filter: only read the 1 km tiles overlapping the world
         bn = os.path.basename(path)
-        if not any(f"_{te}_" in bn for te in (2680, 2681, 2682, 2683)):
+        if not any(f"_{te}_" in bn for te in range(int(E_MIN // 1000), int((E_MAX - 1) // 1000) + 1)):
             continue
-        if not any(f"_{tn}." in bn for tn in (1221, 1222, 1223, 1224, 1225)):
+        if not any(f"_{tn}." in bn for tn in range(int(N_MIN // 1000), int((N_MAX - 1) // 1000) + 1)):
             continue
         loaded_tiles += 1
         arr = np.loadtxt(path, skiprows=1, dtype=np.float32)
@@ -109,37 +109,140 @@ def load_raw_4m_dem():
         np.add.at(counts, (ri, ci), 1)
 
     filled = counts > 0
+    if not filled.any():
+        raise SystemExit(f"[dem] no swissALTI3D tiles for '{R.ID}' in {alti_dir}: run fetch_region.py {R.ID}")
     grid[filled] /= counts[filled]
-    grid[~filled] = 413.72
+    grid[~filled] = float(grid[filled].min())
     grid = gaussian_filter(grid.astype(np.float32), sigma=0.55)
 
-    lake_samples = grid[400:1000, 0:110]
-    lake_level = float(np.percentile(lake_samples, 10))
+    global LAKE_MASK
+    lake_mask = LAKE_MASK = surveyed_lake_mask(grid, cols, rows, step) if R.LAKE else None
+    if lake_mask is not None:
+        lake_level = float(np.percentile(grid[lake_mask], 10))
+    elif R.LAKE:
+        # no surveyed outline: the lake is the one large flat part of the terrain model
+        vals, cnt = np.unique(np.round(grid, 2), return_counts=True)
+        lake_level = float(vals[int(np.argmax(cnt))])
+    else:
+        lake_level = math.floor(float(grid.min())) - 2.0
     rel = grid - lake_level
-    clamp_lake_dem_to_survey(rel, cols, rows, step)
-    print(f"[dem] stitched {loaded_tiles} tiles into {cols}x{rows} (4m) grid | Lake Zug={lake_level:.2f}m | Zugerberg max=+{rel.max():.1f}m ({lake_level+rel.max():.1f}m a.s.l.)")
+    if lake_mask is not None:
+        n_pos = int((lake_mask & (rel > 0.0)).sum())
+        n_dry = int((lake_mask & (rel > 0.14)).sum())
+        max_over = float(rel[lake_mask].max())
+        rel[lake_mask] = np.minimum(rel[lake_mask], 0.0)
+        print(f"[dem] clamped {n_pos:,} {R.LAKE_NAME} cells to water level ({n_dry:,} were >0.14m dry threshold, max +{max_over:.2f}m)")
+    what = f"{R.LAKE_NAME}={lake_level:.2f}m" if R.LAKE else f"no lake, y=0 at {lake_level:.2f}m"
+    print(f"[dem] stitched {loaded_tiles} tiles into {cols}x{rows} (4m) grid | {what} | ground {lake_level + rel.min():.1f} .. {lake_level + rel.max():.1f}m a.s.l. (median {lake_level + float(np.median(rel)):.1f}, max y=+{rel.max():.1f}m)")
     return lake_level, rel, cols, rows, step
 
 
-def clamp_lake_dem_to_survey(rel, cols, rows, step):
-    """Force 4m DEM cells inside the surveyed swissTLM3D Zugersee outline to water level (<= 0.0 m)."""
-    path = os.path.join(RAW_DIR, "tlm3d_stehendes_gewaesser_zug_v4.json")
-    if os.environ.get("ZUGOPIA_NO_TLM_LAKE") or not os.path.exists(path):
+LAKE_FLOOR = R.LAKE_FLOOR
+LAKE_MASK = None  # 4 m cells inside the surveyed lake outline (set by load_raw_4m_dem)
+HAS_LOWLAND = False  # the map has dry land below the lake (set by settle_lake_level)
+
+
+def above_lake(h, m):
+    """h, but never lower than m (the lake surface plus a margin): low ground there is lake bed. Dry land
+    below the lake (see settle_lake_level) keeps its own height."""
+    return h if h <= LAKE_FLOOR else max(m, h)
+
+
+def av_water_mask(cols, rows, step):
+    """4 m cells inside surveyed open water (AV ground cover Gewaesser_stehendes / Gewaesser_fliessendes)."""
+    img = Image.new("L", (cols, rows), 0)
+    draw = ImageDraw.Draw(img)
+    gml = "{http://www.opengis.net/gml}"
+
+    def px(text):
+        n = [float(v) for v in text.split()]
+        return [((n[k] - ORIGIN_E - MIN_X) / step, (-(n[k + 1] - ORIGIN_N) - MIN_Z) / step) for k in range(0, len(n) - 1, 2)]
+
+    for gml_path in sorted(glob.glob(os.path.join(R.AV_DIR, "lcsf_*.gml"))):
+        for elem in ET.parse(gml_path).getroot().iter():
+            if elem.tag.split("}")[-1] != "LCSF":
+                continue
+            art = next((c.text.strip() for c in elem if c.tag.split("}")[-1] == "Art" and c.text), "")
+            if art not in ("Gewaesser_stehendes", "Gewaesser_fliessendes"):
+                continue
+            for pg in elem.iter(gml + "Polygon"):
+                ext = pg.find(f"{gml}exterior/{gml}LinearRing/{gml}posList")
+                if ext is None or not ext.text:
+                    continue
+                pts = px(ext.text)
+                if len(pts) >= 3:
+                    draw.polygon(pts, fill=1)
+                for hole in pg.findall(f"{gml}interior/{gml}LinearRing/{gml}posList"):
+                    if hole.text and len(px(hole.text)) >= 3:
+                        draw.polygon(px(hole.text), fill=0)
+    return np.array(img) > 0
+
+
+def settle_lake_level(rel, cols, rows, step):
+    """Make 'LAKE_FLOOR < y <= 0.14' mean lake and nothing else: there the game sinks the ground under
+    the lake surface, lets the boat sail and keeps walkers out.
+
+    Where a river leaves the lake inside the map, the ground goes on at lake level (marsh, meadows) and
+    then below it (the valley downstream). More than 12 m from the surveyed lake:
+      - surveyed water lying at lake level (a moat, a pond on the outlet) is lake: set into [-0.3, 0]
+      - other ground in the band moves out of it: just under the lake level it becomes dry land (0.3),
+        ground already on its way down (and water running off) goes to just under LAKE_FLOOR
+    The shoreline band itself is left as it is. Ground below LAKE_FLOOR keeps its real height.
+
+    A map with no land below its lake is left alone (every y <= 0.14 is lake there, meta.lakeFloor null)."""
+    global HAS_LOWLAND
+    if LAKE_MASK is None:
         return
+    from scipy import ndimage
+    shore = ndimage.binary_dilation(LAKE_MASK, iterations=3)
+    n_low = int(((rel <= LAKE_FLOOR) & ~shore).sum())
+    if not n_low:
+        return
+    HAS_LOWLAND = True
+    rel[LAKE_MASK] = np.maximum(rel[LAKE_MASK], -0.3)
+    band = (rel > LAKE_FLOOR) & (rel <= 0.14) & ~shore
+    water = av_water_mask(cols, rows, step)
+    # Surveyed water bodies whose surface is the lake's (it stands up to ~0.4 m lower in the terrain
+    # model, flown at another water level): connected water cells in the band, most of them near the top
+    pools = water & band
+    lab, n = ndimage.label(pools, structure=np.ones((3, 3)))
+    at_lake_level = np.zeros(rel.shape, dtype=bool)
+    if n:
+        idx = np.arange(1, n + 1)
+        med = ndimage.median(rel, lab, idx)
+        size = ndimage.sum(pools, lab, idx)
+        at_lake_level = np.isin(lab, idx[(med > -0.45) & (size >= 6)])
+    rel[at_lake_level] = np.clip(rel[at_lake_level], -0.3, 0.0)
+    rest = band & ~at_lake_level
+    up = rest & ~water & (rel > -0.25)
+    down = rest & ~up
+    rel[up] = 0.3
+    rel[down] = LAKE_FLOOR - 0.05
+    print(f"[dem] ground at / below lake level away from the lake: {int(at_lake_level.sum()):,} cells of surveyed water kept as lake, "
+          f"{int(up.sum()):,} cells of marsh / meadow raised to dry land, {int(down.sum()):,} lowered under the lake floor; "
+          f"{n_low:,} cells ({n_low * step * step / 1e4:.1f} ha) are dry land below the lake (down to {rel.min():.1f} m)")
+
+
+def surveyed_lake_mask(grid, cols, rows, step):
+    """4m DEM cells inside the surveyed swissTLM3D outline of the map's lake (regions.json 'lake'), or None.
+    They are forced to water level (<= 0.0 m) so the shoreline is where the survey has it."""
+    path = R.tlm_file("stehendes_gewaesser")
+    if os.environ.get("ZUGOPIA_NO_TLM_LAKE") or not os.path.exists(path):
+        return None
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     zug_lines, island_lines = [], []
     for feat in data.get("features", []):
         a = feat.get("attrs", {})
         oa, name = a.get("OBJEKTART", ""), a.get("NAME") or ""
-        if oa == "See" and "Zugersee" in name:
+        if oa == "See" and R.LAKE_NAME in name:
             for p in feat.get("paths", []):
                 zug_lines.append([lv95_to_local(pt[0], pt[1]) for pt in p])
         elif oa == "Seeinsel":
             for p in feat.get("paths", []):
                 island_lines.append([lv95_to_local(pt[0], pt[1]) for pt in p])
     if not zug_lines:
-        return
+        return None
 
     # Chain shoreline segments end-to-end across the world box
     segs = [list(l) for l in zug_lines if len(l) >= 2]
@@ -167,10 +270,22 @@ def clamp_lake_dem_to_survey(rel, cols, rows, step):
 
     pad_box = shp_box(MIN_X - 80.0, MIN_Z - 80.0, MAX_X + 80.0, MAX_Z + 80.0)
     pieces = shp_split(pad_box, unary_union([LineString(c) for c in chains if len(c) >= 2]))
-    open_water_ref = Point(MIN_X + 20.0, 0.0)
-    lake_parts = [g for g in getattr(pieces, "geoms", [pieces]) if g.geom_type == "Polygon" and g.contains(open_water_ref)]
+    xs = MIN_X + np.arange(cols, dtype=np.float64) * step
+    zs = MIN_Z + np.arange(rows, dtype=np.float64) * step
+    gx, gz = np.meshgrid(xs, zs)
+    # The shoreline cuts the world into water and land: water is the side where the terrain model is level
+    lake_parts = []
+    for g in getattr(pieces, "geoms", [pieces]):
+        if g.geom_type != "Polygon" or g.area < 2000.0:
+            continue
+        inside = shapely.contains_xy(g, gx, gz)
+        if int(inside.sum()) < 60:
+            continue
+        v = grid[inside]
+        if float(np.mean(np.abs(v - np.percentile(v, 10)) < 0.25)) > 0.8:
+            lake_parts.append(g)
     if not lake_parts:
-        return
+        return None
     lake_poly = unary_union(lake_parts)
     if island_lines:
         # Stitch any island rings and subtract them if inside the world
@@ -187,15 +302,8 @@ def clamp_lake_dem_to_survey(rel, cols, rows, step):
                 if not ipg.is_empty:
                     lake_poly = lake_poly.difference(ipg)
 
-    xs = MIN_X + np.arange(cols, dtype=np.float64) * step
-    zs = MIN_Z + np.arange(rows, dtype=np.float64) * step
-    gx, gz = np.meshgrid(xs, zs)
     lake_mask = shapely.contains_xy(lake_poly, gx, gz)
-    n_pos = int((lake_mask & (rel > 0.0)).sum())
-    n_dry = int((lake_mask & (rel > 0.14)).sum())
-    max_over = float(rel[lake_mask].max()) if lake_mask.any() else 0.0
-    rel[lake_mask] = np.minimum(rel[lake_mask], 0.0)
-    print(f"[dem] clamped {n_pos:,} Zugersee cells to water level ({n_dry:,} were >0.14m dry threshold, max +{max_over:.2f}m)")
+    return lake_mask if lake_mask.any() else None
 
 
 def make_sampler(rel, cols, rows, step):
@@ -383,7 +491,7 @@ def load_tlm_rail_heights(lake_level):
     Tunnels and the funicular are left out: the funicular's sparse vertices on a 40-60 % grade are
     coarser than the terrain. Returns None when the cache is missing (deck heights are then derived).
     """
-    path = os.path.join(RAW_DIR, "tlm3d_eisenbahn_zug_v4.json")
+    path = R.tlm_file("eisenbahn")
     if os.environ.get("ZUGOPIA_NO_TLM_RAIL") or not os.path.exists(path):
         print("[rail] no swissTLM3D rail cache -> deriving bridge deck heights from the terrain profile")
         return None
@@ -485,7 +593,7 @@ def carve_terrain_for_rails(rel, cols, rows, step, rail_lines_with_kind, tlm_axe
         dense = resample_polyline(pts2d, spacing=6.0)
         if len(dense) < 2:
             continue
-        ground = np.array([max(0.45, sample_raw(x, z)) for x, z in dense], dtype=np.float64)
+        ground = np.array([above_lake(sample_raw(x, z), 0.45) for x, z in dense], dtype=np.float64)
         level, span, source = derive_rail_profile(kind, is_bridge, dense, ground, tlm_axes, sample_raw)
         stats[source] += len(dense)
         stats["span_pts"] += int(span.sum())
@@ -538,7 +646,7 @@ def carve_terrain_for_rails(rel, cols, rows, step, rail_lines_with_kind, tlm_axe
                     else:
                         t = (d - 5.2) / (14.0 - 5.2)
                         w = 0.5 * (1.0 + math.cos(t * math.pi))
-                    if rel[rr, cc] > 0.2:  # never carve into Lake Zug water!
+                    if rel[rr, cc] > 0.2 or rel[rr, cc] <= LAKE_FLOOR:  # never carve into lake water!
                         target_sum[rr, cc] += float(y) * w
                         weight_sum[rr, cc] += w
 
@@ -636,7 +744,7 @@ def make_mesh_sampler(sample_h):
 
     def vh(px, pz):
         h = sample_h(px, pz)
-        return -1.8 if h <= 0.14 else h
+        return -1.8 if LAKE_FLOOR < h <= 0.14 else h
 
     def mesh_h(x, z):
         cx, cz = math.floor(x / CHUNK_SIZE), math.floor(z / CHUNK_SIZE)
@@ -660,7 +768,7 @@ def _in_world(x, z, pad=0.0):
 
 def load_tlm_lines(name, lake_level, env_off=None):
     """Features of a cached swissTLM3D line layer as [(attrs, [(x, y, z), ...]), ...] in local metres."""
-    path = os.path.join(RAW_DIR, f"tlm3d_{name}_zug_v4.json")
+    path = R.tlm_file(name)
     if (env_off and os.environ.get(env_off)) or not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
@@ -795,7 +903,7 @@ def carve_terrain_for_roads(rel, raw_rel, cols, rows, step, roads, rail_bed_dist
             stats["cut" if floor == y and sample_raw(x, z) - y > 0.35 else "rail_fill"] += 1
             excess = cur - floor
             for rr, cc, d in _cells_near(x, z, flat + 6.0, cols, rows, step):
-                if rel[rr, cc] <= 0.2 or rail_bed_dist[rr, cc] < 6.0:
+                if LAKE_FLOOR < rel[rr, cc] <= 0.2 or rail_bed_dist[rr, cc] < 6.0:
                     continue
                 # banks rise 1:1.5, but no cell drops by more than the road lies under the terrain
                 want = max(floor + max(0.0, d - flat) / 1.5, rel[rr, cc] - excess)
@@ -866,8 +974,8 @@ def road_bridges_2d_filter(vt_bridges_2d, min_len=7.0):
 def vt_bridge_deck(kind, dense, sample_h):
     """Old 2D vector-tile guess: straight deck between the two abutments plus a slight arch."""
     seg_len = sum(math.hypot(dense[i + 1][0] - dense[i][0], dense[i + 1][1] - dense[i][1]) for i in range(len(dense) - 1))
-    y_start = max(0.6, sample_h(dense[0][0], dense[0][1])) + 0.55
-    y_end = max(0.6, sample_h(dense[-1][0], dense[-1][1])) + 0.55
+    y_start = above_lake(sample_h(dense[0][0], dense[0][1]), 0.6) + 0.55
+    y_end = above_lake(sample_h(dense[-1][0], dense[-1][1]), 0.6) + 0.55
     pts3, acc = [], 0.0
     for i, (x, z) in enumerate(dense):
         if i > 0:
@@ -881,7 +989,7 @@ def vt_bridge_deck(kind, dense, sample_h):
 
 def load_tlm_rail_tunnels(lake_level):
     """Tunnel pieces of the swissTLM3D rail axes (3D)."""
-    path = os.path.join(RAW_DIR, "tlm3d_eisenbahn_zug_v4.json")
+    path = R.tlm_file("eisenbahn")
     if os.environ.get("ZUGOPIA_NO_TLM_RAIL") or not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
@@ -985,6 +1093,68 @@ def build_tlm_tunnel_portals(roads, rail_tunnels_3d, sample_h, carved_tracks, br
     return portals, stats
 
 
+RIVER_MIN_WIDTH = 5.0  # surveyed banks wider than this make a named stream a river
+
+
+def surveyed_river_widths(by_name):
+    """{name: width in m} of the named streams that are rivers: the median distance between the surveyed
+    banks (AV ground cover 'Gewaesser_fliessendes') where the stream axis runs inside them. Brooks narrower
+    than RIVER_MIN_WIDTH and streams without surveyed banks keep the default widths."""
+    polys, seen = [], set()
+    for gml_path in sorted(glob.glob(os.path.join(R.AV_DIR, "lcsf_*.gml"))):
+        for elem in ET.parse(gml_path).getroot().iter():
+            if elem.tag.split("}")[-1] != "LCSF":
+                continue
+            art, tid = "", elem.attrib.get("{http://www.opengis.net/gml}id", "")
+            for c in elem:
+                ct = c.tag.split("}")[-1]
+                if ct == "Art" and c.text:
+                    art = c.text.strip()
+                elif ct == "TID" and c.text:
+                    tid = c.text.strip()
+            if art != "Gewaesser_fliessendes" or tid in seen:
+                continue
+            seen.add(tid)
+            gml = "{http://www.opengis.net/gml}"
+            for pg_el in elem.iter(gml + "Polygon"):
+                rings = []
+                for pl in [pg_el.find(f"{gml}exterior/{gml}LinearRing/{gml}posList")] + pg_el.findall(f"{gml}interior/{gml}LinearRing/{gml}posList"):
+                    if pl is not None and pl.text:
+                        nums = [float(v) for v in pl.text.split()]
+                        if len(nums) >= 8:
+                            rings.append([lv95_to_local(nums[k], nums[k + 1]) for k in range(0, len(nums) - 1, 2)])
+                if rings:
+                    pg = Polygon(rings[0], rings[1:]).buffer(0)
+                    if not pg.is_empty:
+                        polys.append(pg)
+    if not polys:
+        return {}
+    water = unary_union(polys)
+    banks = water.boundary
+    shapely.prepare(water)
+    out = {}
+    for name, lines in by_name.items():
+        if not name:
+            continue
+        half = []
+        n_all = 0
+        for pts in lines:
+            for p in densify_3d(pts, 6.0):
+                if not _in_world(p[0], p[2]):
+                    continue
+                n_all += 1
+                pt = Point(p[0], p[2])
+                if water.contains(pt):
+                    half.append(banks.distance(pt))
+        if n_all >= 8 and len(half) >= 0.3 * n_all:
+            w = 2.0 * float(np.median(half))
+            if w >= RIVER_MIN_WIDTH:
+                out[name] = round(min(w, 60.0), 1)
+    if out:
+        print("[stream] rivers by surveyed bank width: " + ", ".join(f"{k} {v:.1f} m" for k, v in sorted(out.items())))
+    return out
+
+
 def load_tlm_streams(lake_level):
     """swissTLM3D TLM_FLIESSGEWAESSER: open (Oberirdisch) stream pieces chained, with name; piped pieces counted."""
     feats = load_tlm_lines("fliessgewaesser", lake_level, "ZUGOPIA_NO_TLM_STREAM")
@@ -1001,8 +1171,9 @@ def load_tlm_streams(lake_level):
             continue
         by_name.setdefault(a.get("NAME", ""), []).append(pts)
     streams = []
+    river_w = surveyed_river_widths(by_name)
     for name, lines in by_name.items():
-        w = 12.0 if name.startswith("Lorze") else (3.0 if name else 1.6)
+        w = river_w.get(name) or (3.0 if name else 1.6)
         for chain in chain_3d(lines):
             # clip to the world (keep contiguous inside runs)
             run = []
@@ -1054,7 +1225,7 @@ def carve_stream_beds(rel, cols, rows, step, streams, roads, rail_bed_dist):
             floor = y - 0.15
             excess = depth + 0.15
             for rr, cc, d in _cells_near(x, z, flat + 7.0, cols, rows, step):
-                if rel[rr, cc] <= 0.2 or keep_out[rr, cc] or rail_bed_dist[rr, cc] < 6.0:
+                if LAKE_FLOOR < rel[rr, cc] <= 0.2 or keep_out[rr, cc] or rail_bed_dist[rr, cc] < 6.0:
                     continue
                 # banks rise 1:2; steep gully walls are only shifted down by the burial depth, not cut back
                 want = max(floor + max(0.0, d - flat) / 2.0, rel[rr, cc] - excess)
@@ -1072,7 +1243,7 @@ def build_rivers(streams, sample_h, vt_rivers_2d):
     if streams is None:
         rivers = []
         for r2d in vt_rivers_2d:
-            pts3 = [[round(x, 1), round(max(0.25, sample_h(x, z)), 2), round(z, 1)] for x, z in r2d if _in_world(x, z)]
+            pts3 = [[round(x, 1), round(above_lake(sample_h(x, z), 0.25), 2), round(z, 1)] for x, z in r2d if _in_world(x, z)]
             if len(pts3) >= 2:
                 rivers.append(pts3)
         return rivers, [11.0] * len(rivers), [""] * len(rivers)
@@ -1336,8 +1507,8 @@ def extract_vt_features():
 
 def select_bus_and_ship_routes(sample_h, road_lines, transit_stops):
     """
-    Extract real continuous ZVB bus corridors along Zug's primary/secondary avenues
-    and the official SGZ Lake Zug passenger steamer route connecting BAV ship docks!
+    Extract real continuous bus corridors along the primary/secondary avenues
+    and the passenger ship route connecting the BAV ship docks.
     """
     raw_avenues = [pts for cls, pts in road_lines if cls in ("primary", "secondary")]
     stitched_ave = stitch_polylines(raw_avenues, snap_dist=8.0)
@@ -1366,32 +1537,89 @@ def select_bus_and_ship_routes(sample_h, road_lines, transit_stops):
         if len(bus_routes) >= 3:
             break
 
-    # Official BAV SGZ Lake Zug passenger vessel route:
-    # Zug Bahnhofsteg (See) (-523, -906) -> Zug Landsgemeindeplatz (See) (-510, -610) -> Oberwil bei Zug (See) (-987, 1445)
-    # Keep waypoints ~34m offshore in deep water (sample_h <= 0.05) so MS Zug glides cleanly past the piers!
-    raw_waypoints = [
-        (-595.0, -960.0),
-        (-568.0, -906.0),  # Zug Bahnhofsteg (See)
-        (-562.0, -760.0),
-        (-548.0, -638.0),  # Approaching Landsgemeindeplatz Marina Pier!
-        (-552.0, -585.0),  # Right off Zug Landsgemeindeplatz (See) Seepromenade!
-        (-585.0, -450.0),
-        (-660.0, -180.0),
-        (-790.0, 320.0),
-        (-930.0, 880.0),
-        (-1045.0, 1445.0),  # Oberwil bei Zug (See)
-    ]
-    dense_ship = resample_polyline(raw_waypoints, spacing=18.0)
     ship_route = []
-    for sx, sz in dense_ship:
-        # Ensure safely offshore in Lake Zug water
-        wx = sx
-        while sample_h(wx, sz) > 0.08 and wx > MIN_X + 40:
-            wx -= 6.0
-        ship_route.append([round(wx, 1), 0.24, round(sz, 1)])
+    if R.CFG.get("shipRoute"):
+        # Hand-drawn passenger ship route (regions.json), kept ~34 m offshore so the ship glides past the piers
+        for sx, sz in resample_polyline([tuple(p) for p in R.CFG["shipRoute"]], spacing=18.0):
+            wx = sx
+            while sample_h(wx, sz) > 0.08 and wx > MIN_X + 40:
+                wx -= 6.0
+            ship_route.append([round(wx, 1), 0.24, round(sz, 1)])
+    elif R.LAKE:
+        ship_route = ship_route_between_docks(sample_h, [s for s in transit_stops if s["mode"] == "ship"])
 
-    print(f"[living_transit] extracted {len(bus_routes)} stitched ZVB bus routes & {len(ship_route)}-pt SGZ MS Zug ship route!")
+    print(f"[living_transit] extracted {len(bus_routes)} stitched bus routes & {len(ship_route)}-pt passenger ship route")
     return bus_routes, ship_route
+
+
+def ship_route_between_docks(sample_h, docks, clearance=45.0, cell=12.0):
+    """Passenger ship route through the map's ship stops, in the order that makes the shortest tour, kept
+    `clearance` m off the shore where the lake is wide enough (shortest paths over the open-water cells).
+    With fewer than two ship stops in the world there is no ship."""
+    if len(docks) < 2:
+        return []
+    from scipy.ndimage import distance_transform_edt
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    nx_c, nz_c = int((MAX_X - MIN_X) / cell) + 1, int((MAX_Z - MIN_Z) / cell) + 1
+    water = np.array([[sample_h(MIN_X + i * cell, MIN_Z + j * cell) <= 0.02 for i in range(nx_c)] for j in range(nz_c)])
+    if not water.any():
+        return []
+    off = distance_transform_edt(water) * cell  # metres to the nearest shore cell
+    idx = -np.ones(water.shape, dtype=np.int64)
+    idx[water] = np.arange(int(water.sum()))
+    rows_, cols_, costs = [], [], []
+
+    def shifted(arr, dj, di):
+        j0, j1 = max(0, -dj), nz_c - max(0, dj)
+        i0, i1 = max(0, -di), nx_c - max(0, di)
+        return arr[j0:j1, i0:i1], arr[j0 + dj:j1 + dj, i0 + di:i1 + di]
+    for dj, di in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        a, b = shifted(idx, dj, di)
+        oa, ob = shifted(off, dj, di)
+        ok = (a >= 0) & (b >= 0)
+        near = np.minimum(oa, ob)[ok]
+        # sailing closer to the shore than `clearance` costs up to five times the distance
+        rows_.append(a[ok])
+        cols_.append(b[ok])
+        costs.append(math.hypot(dj, di) * cell * (1.0 + 4.0 * np.clip((clearance - near) / clearance, 0.0, 1.0)))
+    n = int(water.sum())
+    graph = coo_matrix((np.concatenate(costs), (np.concatenate(rows_), np.concatenate(cols_))), shape=(n, n)).tocsr()
+    wj, wi = np.nonzero(water)
+
+    def cell_of(d):
+        # the open-water cell nearest to the dock, a little off the pier head
+        k = int(np.argmin(np.hypot(MIN_X + wi * cell - d["x"], MIN_Z + wj * cell - d["z"]) + np.where(off[wj, wi] < 24.0, 60.0, 0.0)))
+        return k
+    nodes = [cell_of(d) for d in docks]
+    dist, pred = dijkstra(graph, directed=False, indices=nodes, return_predecessors=True)
+    # shortest open tour over the docks (few stops: try every start, nearest neighbour)
+    best = None
+    for start in range(len(docks)):
+        order, left, total = [start], set(range(len(docks))) - {start}, 0.0
+        while left:
+            nxt = min(left, key=lambda k: dist[order[-1], nodes[k]])
+            total += dist[order[-1], nodes[nxt]]
+            order.append(nxt)
+            left.discard(nxt)
+        if best is None or total < best[0]:
+            best = (total, order)
+    if not np.isfinite(best[0]):
+        return []
+    line = []
+    for a, b in zip(best[1], best[1][1:]):
+        leg, k = [], nodes[b]
+        while k != nodes[a] and k >= 0:
+            leg.append((MIN_X + wi[k] * cell, MIN_Z + wj[k] * cell))
+            k = pred[a, k]
+        leg.append((MIN_X + wi[nodes[a]] * cell, MIN_Z + wj[nodes[a]] * cell))
+        line += leg[::-1][(1 if line else 0):]
+    # smooth the grid staircase, then resample
+    for _ in range(6):
+        line = [line[0]] + [((a[0] + 2 * b[0] + c[0]) / 4, (a[1] + 2 * b[1] + c[1]) / 4) for a, b, c in zip(line, line[1:], line[2:])] + [line[-1]]
+    route = [[round(x, 1), 0.24, round(z, 1)] for x, z in resample_polyline(line, spacing=18.0) if sample_h(x, z) <= 0.08]
+    print(f"[ship] route over {len(docks)} ship stops: " + " -> ".join(docks[k]["name"] for k in best[1]) + f" ({best[0] / 1000:.1f} km)")
+    return route
 
 
 def select_animated_train_paths(carved_tracks):
@@ -1411,7 +1639,7 @@ def select_animated_train_paths(carved_tracks):
 
 
 def load_wanderwege_lines():
-    ww_path = os.path.join(RAW_DIR, "wanderwege_zug_v4.json")
+    ww_path = R.tagged("wanderwege")
     if not os.path.exists(ww_path):
         return []
     with open(ww_path, encoding="utf-8") as f:
@@ -1427,18 +1655,26 @@ def load_wanderwege_lines():
     return lines
 
 
+def ring_area(pts):
+    """Area enclosed by a ring of (x, z) points (shoelace)."""
+    s = 0.0
+    for i in range(len(pts)):
+        x0, z0 = pts[i][0], pts[i][1]
+        x1, z1 = pts[(i + 1) % len(pts)][0], pts[(i + 1) % len(pts)][1]
+        s += x0 * z1 - x1 * z0
+    return abs(s) * 0.5
+
+
 def bake_av_ground_maps(rel, cols, rows, step, road_lines, forest_polys, ww_lines):
     """
     Rasterizes all 50 Amtliche Vermessung (ms:LCSF) tiles + swisstopo Wanderwege into crisp 512x512 (1m/pixel!)
     ground surface maps per 500m x 500m chunk! Also extracts AV forest polygons & a 4m road/building blocked_grid.
     """
-    av_dir = os.path.join(RAW_DIR, "av_zug_v4")
+    av_dir = R.AV_DIR
     polys_by_chunk = {(cx, cz): [] for cx in CX_RANGE for cz in CZ_RANGE}
     art_counts = {}
     av_forest_polys = []
-    av_crosswalk_pts = []
     seen_av_forest = set()
-    seen_av_cw = set()
 
     for gml_path in sorted(glob.glob(os.path.join(av_dir, "lcsf_*.gml"))):
         tree = ET.parse(gml_path)
@@ -1465,17 +1701,12 @@ def bake_av_ground_maps(rel, cols, rows, step, road_lines, forest_polys, ww_line
                     if ("Wald" in art or "Gehoelz" in art or "bestockt" in art.lower() or "Wytweide" in art) and tid not in seen_av_forest:
                         seen_av_forest.add(tid)
                         av_forest_polys.append(pts)
-                    elif art == "Verkehrsinsel" and tid not in seen_av_cw:
-                        seen_av_cw.add(tid)
-                        cx_i = sum(p[0] for p in pts) / len(pts)
-                        cz_i = sum(p[1] for p in pts) / len(pts)
-                        av_crosswalk_pts.append((cx_i, cz_i))
                     xs = [p[0] for p in pts]
                     zs = [p[1] for p in pts]
-                    c0 = max(-3, int(math.floor(min(xs) / CHUNK_SIZE)))
-                    c1 = min(2, int(math.floor(max(xs) / CHUNK_SIZE)))
-                    r0 = max(-4, int(math.floor(min(zs) / CHUNK_SIZE)))
-                    r1 = min(4, int(math.floor(max(zs) / CHUNK_SIZE)))
+                    c0 = max(CX_RANGE[0], int(math.floor(min(xs) / CHUNK_SIZE)))
+                    c1 = min(CX_RANGE[-1], int(math.floor(max(xs) / CHUNK_SIZE)))
+                    r0 = max(CZ_RANGE[0], int(math.floor(min(zs) / CHUNK_SIZE)))
+                    r1 = min(CZ_RANGE[-1], int(math.floor(max(zs) / CHUNK_SIZE)))
                     for cx in range(c0, c1 + 1):
                         for cz in range(r0, r1 + 1):
                             polys_by_chunk[(cx, cz)].append((art, pts))
@@ -1503,7 +1734,7 @@ def bake_av_ground_maps(rel, cols, rows, step, road_lines, forest_polys, ww_line
                         if len(nums) >= 6:
                             av_forest_polys.append([lv95_to_local(nums[k], nums[k + 1]) for k in range(0, len(nums) - 1, 2)])
 
-    print(f"[av] parsed full City of Zug AV polygons: {len(art_counts)} classes, {sum(art_counts.values()):,} polygons, {len(av_forest_polys)} AV forest/copse polygons")
+    print(f"[av] parsed AV ground cover: {len(art_counts)} classes, {sum(art_counts.values()):,} polygons, {len(av_forest_polys)} AV forest/copse polygons")
 
     SIZE = 512  # ~0.97m per pixel across each 500m chunk -> razor-sharp!
     sub_cells = int(round(CHUNK_SIZE / step))  # 125
@@ -1545,8 +1776,10 @@ def bake_av_ground_maps(rel, cols, rows, step, road_lines, forest_polys, ww_line
                 d_forest.polygon(p2, fill=235)
                 d_grass.polygon(p2, fill=20)
 
-            # Exact centimeter-accurate Amtliche Vermessung polygons!
-            for art, pts in polys_by_chunk[(cx, cz)]:
+            # Exact centimeter-accurate Amtliche Vermessung polygons! Only outer rings are drawn, and a road
+            # network or a wood is often one polygon with everything it encloses as holes. The ground cover
+            # is a partition, so painting the largest outlines first lets what lies in a hole paint over it.
+            for art, pts in sorted(polys_by_chunk[(cx, cz)], key=lambda ap: -ring_area(ap[1])):
                 p2 = [to_px(p[0], p[1]) for p in pts]
                 if len(p2) < 3:
                     continue
@@ -1568,12 +1801,29 @@ def bake_av_ground_maps(rel, cols, rows, step, road_lines, forest_polys, ww_line
                 elif "Wald" in art or "Gehoelz" in art or "bestockt" in art.lower() or "Wytweide" in art:
                     d_forest.polygon(p2, fill=245)
                     d_grass.polygon(p2, fill=0)
+                    d_road.polygon(p2, fill=0)
+                    d_pave.polygon(p2, fill=0)
                 elif "Gewaesser" in art or art == "Wasserbecken":
                     d_pave.polygon(p2, fill=180)
                     d_grass.polygon(p2, fill=0)
+                    d_road.polygon(p2, fill=0)
+                    d_forest.polygon(p2, fill=0)
+                elif art in ("Fels", "Geroell_Sand", "Abbau_Deponie"):
+                    # bare ground (rock, gravel bank, pit): the earth of the steep / forest-floor class, no grass
+                    d_grass.polygon(p2, fill=0)
+                    d_pave.polygon(p2, fill=0)
+                    d_road.polygon(p2, fill=0)
+                    d_forest.polygon(p2, fill=0)
+                else:
+                    # any other cover (moor, reed belt, orchard, nursery ...): open green ground, and never
+                    # what a larger outline around it painted
+                    d_grass.polygon(p2, fill=255)
+                    d_pave.polygon(p2, fill=0)
+                    d_road.polygon(p2, fill=0)
+                    d_forest.polygon(p2, fill=0)
 
             # Bake official swisstopo Wanderwege hiking trails onto mountain meadows (warm golden alpine gravel paths!)
-            if sub_h.max() > 65.0:
+            if sub_h.max() > MOUNTAIN_Y - 40.0:
                 for wpts in ww_lines:
                     if max(p[0] for p in wpts) < x0 - 15 or min(p[0] for p in wpts) > x0 + CHUNK_SIZE + 15:
                         continue
@@ -1612,7 +1862,7 @@ def bake_av_ground_maps(rel, cols, rows, step, road_lines, forest_polys, ww_line
             ], axis=-1).astype(np.uint8)
             Image.fromarray(rgb, mode="RGB").save(os.path.join(CHUNK_DIR, f"t_{cx}_{cz}.png"), optimize=True)
 
-    return av_forest_polys, blocked_grid, av_crosswalk_pts
+    return av_forest_polys, blocked_grid
 
 
 class SwissImageSampler:
@@ -1622,7 +1872,7 @@ class SwissImageSampler:
         for path in glob.glob(os.path.join(img_dir, "swissimage_*_2m.tif")):
             parts = os.path.basename(path).split("_")
             te, tn = int(parts[1]), int(parts[2])
-            if 2680 <= te <= 2683 and 1221 <= tn <= 1225:
+            if E_MIN // 1000 <= te <= (E_MAX - 1) // 1000 and N_MIN // 1000 <= tn <= (N_MAX - 1) // 1000:
                 self.tiles[(te, tn)] = np.array(Image.open(path).convert("RGB"), dtype=np.float32)
         print(f"[swissIMAGE] loaded {len(self.tiles)} orthophoto tiles")
 
@@ -1736,6 +1986,15 @@ def triangulate_3d_ring(pts_3d):
     return tris
 
 
+def load_city_geojson(kind):
+    """A town's own open dataset (raw/<kind>_*.geojson: baumkataster, stadtmobiliar, pois), or no features."""
+    hits = sorted(glob.glob(os.path.join(RAW_DIR, f"{kind}_*.geojson")))
+    if not hits:
+        return {"features": []}
+    with open(hits[0], encoding="utf-8") as f:
+        return json.load(f)
+
+
 def collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, rows, step):
     trees_by_chunk = {(cx, cz): [] for cx in CX_RANGE for cz in CZ_RANGE}
     rng = np.random.default_rng(2026)
@@ -1757,8 +2016,8 @@ def collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, r
         canopy = CanopySampler()
     except FileNotFoundError:
         canopy = None  # no canopy model / TLM tree cache: unsurveyed crowns stay medium-sized
-    with open(os.path.join(RAW_DIR, "baumkataster_zug.geojson"), encoding="utf-8") as f:
-        bj = json.load(f)
+    # (a town's own tree register; a map without one gets its single trees from swissTLM3D alone)
+    bj = load_city_geojson("baumkataster")
     baum_cnt = 0
     for feat in bj.get("features", []):
         geom = feat.get("geometry")
@@ -1771,7 +2030,7 @@ def collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, r
         if ck is None:
             continue
         ly = sample_h(lx, lz)
-        if ly < 0.45:
+        if LAKE_FLOOR < ly < 0.45:
             continue
         props = feat.get("properties", {})
         flag = float(species_code(props.get("typ"), props.get("pflanzennamebotanisch")))
@@ -1812,7 +2071,7 @@ def collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, r
                     if ck is not None and is_clear_of_roads_and_plazas(tx, tz, 1) and pg.contains(Point(tx, tz)):
                         ty = sample_h(tx, tz)
                         if ty > 0.7:
-                            if ty <= 75.0:
+                            if ty <= MOUNTAIN_Y - 30.0:
                                 rng.random()  # keeps the placement sequence of the trees that follow
                             code = forest_code(tx, ty, tz)
                             trees_by_chunk[ck].append((tx, ty, tz, float(rng.uniform(5.8, 10.6)), code))
@@ -1821,17 +2080,18 @@ def collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, r
                 gz += g_step
             gx += g_step
 
-    # 3. Scenic Swiss Sub-Alpine Spruce Clusters ('Wytweide Baumgruppen') framing Zugerberg & Schönegg open meadows!
+    # 3. Scenic Swiss Sub-Alpine Spruce Clusters ('Wytweide Baumgruppen') framing the open mountain meadows!
     cluster_cnt = 0
+    travel_spots = [(l["travel"]["x"], l["travel"]["z"]) for l in R.CFG.get("landmarks", []) if l.get("travel")]
     for gx in range(int(MIN_X + 60), int(MAX_X - 60), 72):
         for gz in range(int(MIN_Z + 60), int(MAX_Z - 60), 72):
             cx_c = gx + float(rng.uniform(-22, 22))
             cz_c = gz + float(rng.uniform(-22, 22))
             cy_c = sample_h(cx_c, cz_c)
-            if cy_c < 105.0:
-                continue  # only on Schönegg & Zugerberg sub-alpine pastures!
-            # Keep clear of Schönegg & Zugerberg teleport spawn spots by >= 14m so player is never occluded!
-            if math.hypot(cx_c - 88, cz_c - 1184) < 15 or math.hypot(cx_c - 1008, cz_c - 1938) < 15:
+            if cy_c < MOUNTAIN_Y:
+                continue  # only on sub-alpine pastures above the mountain line
+            # Keep clear of the fast-travel arrival spots by >= 14m so the player is never occluded!
+            if any(math.hypot(cx_c - tx_, cz_c - tz_) < 15 for tx_, tz_ in travel_spots):
                 continue
             n_in_cluster = int(rng.integers(2, 5))
             for _ in range(n_in_cluster):
@@ -1843,29 +2103,25 @@ def collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, r
                 ck = chunk_of(tx, tz)
                 if ck is not None and is_clear_of_roads_and_plazas(tx, tz, 2):
                     ty = sample_h(tx, tz)
-                    if ty > 105.0:
+                    if ty > MOUNTAIN_Y:
                         trees_by_chunk[ck].append((tx, ty, tz, float(rng.uniform(6.0, 10.4)), 1.0))
                         occupied_cells.add(cell7)
                         cluster_cnt += 1
 
-    # Also plant 2 scenic alpine spruce clusters framing the left meadow at Zugerberg Top (1008, 1938)!
-    for (sx, sz, cr) in [
-        (986.0, 1948.0, 8.8), (980.0, 1941.0, 7.4), (984.0, 1932.0, 9.5),
-        (992.0, 1916.0, 8.2), (985.0, 1910.0, 7.0),
-        (72.0, 1198.0, 8.5), (66.0, 1191.0, 7.2),
-    ]:
+    # Hand-placed spruces framing a landmark (regions.json 'handTrees': x, z, crown)
+    for (sx, sz, cr) in [tuple(float(v) for v in t) for t in R.CFG.get("handTrees", [])]:
         ck = chunk_of(sx, sz)
         if ck is not None and is_clear_of_roads_and_plazas(sx, sz, 1):
             sy = sample_h(sx, sz)
             trees_by_chunk[ck].append((sx, sy, sz, cr, 1.0))
             cluster_cnt += 1
 
-    print(f"[trees] Baumkataster={baum_cnt}, AV+VT Zugerberg forest={forest_cnt}, Wytweide spruce clusters={cluster_cnt}")
+    print(f"[trees] Baumkataster={baum_cnt}, AV+VT forest={forest_cnt}, Wytweide spruce clusters={cluster_cnt}")
     return trees_by_chunk
 
 
 def load_gwr_lookup():
-    gwr_path = os.path.join(RAW_DIR, "gwr_zug_v4.json")
+    gwr_path = R.tagged("gwr")
     if not os.path.exists(gwr_path):
         return {}, {}
     with open(gwr_path, encoding="utf-8") as f:
@@ -1892,15 +2148,20 @@ def _clean_footprint(geom):
     return out
 
 
-def footprint_polygons(roof_rings, wall_rings):
+def footprint_polygons(roof_rings, wall_rings, open_parts=()):
     """Exact collision footprint of one building in local x/z metres -> (polygons, source).
 
     swissBUILDINGS3D 3.0 roofs overhang the walls (eaves, 0.3-1.3 m), so the footprint is built
     from the DRAWN WALL lines: every vertical wall face projects to a line in plan, and the
     faces those lines enclose are the building. Only if the walls do not close into a
     plausible shape do we fall back to the roof outline.
-    Courtyard holes >= 4 m2 are kept so open inner yards stay walkable."""
+    Courtyard holes >= 4 m2 are kept so open inner yards stay walkable.
+    open_parts: roof pieces standing on posts (platform roofs, shelters); they are not building body."""
     roof_fp = _roof_footprint(roof_rings)
+    if roof_fp is not None and open_parts:
+        roof_fp = roof_fp.difference(unary_union(list(open_parts)).buffer(0.05)).buffer(0)
+        if roof_fp.is_empty:
+            roof_fp = None
     segs = []
     for ring in wall_rings:
         pts = [(round(p[0] - ORIGIN_E, 2), round(-(p[1] - ORIGIN_N), 2)) for p in ring]
@@ -1986,7 +2247,7 @@ class AvRoofContext:
     WANT = {("LCSF", "Gebaeude"): "footprint", ("SOSF", "unterirdisches_Gebaeude"): "underground", ("SOSF", "Unterstand"): "shelter"}
 
     def __init__(self, no_post_lines=()):
-        av_dir = os.path.join(RAW_DIR, "av_zug_v4")
+        av_dir = R.AV_DIR
         self.layers = {"footprint": [], "underground": [], "shelter": []}
         seen = set()
         for prefix, tag in (("lcsf", "LCSF"), ("sosf", "SOSF")):
@@ -2022,12 +2283,274 @@ class AvRoofContext:
         self.no_post = unary_union(rails).buffer(3.4) if rails else None
         print(f"[av-roofs] {len(self.layers['footprint'])} surveyed footprints, {len(self.layers['underground'])} underground buildings, {len(self.layers['shelter'])} shelters")
 
+    def over_rail(self, geom):
+        return self.no_post is not None and not geom.is_empty and geom.intersects(self.no_post)
+
     def near(self, layer, geom):
         tree = self.trees.get(layer)
         if tree is None or geom.is_empty:
             return Polygon()
         hits = [self.layers[layer][i] for i in tree.query(geom)]
         return unary_union(hits) if hits else Polygon()
+
+
+class OldTown:
+    """Is a building part of the historic core (colourful plaster, old tiles)? Either the hand-drawn box of
+    regions.json ('oldTownBox': local x0, x1, z0, z1) or, on any other map, the same rule as the ground
+    detail bake: a dense cluster of buildings that is mostly older than 1919 (GWR building period)."""
+
+    def __init__(self, gwr_by_egid):
+        self.box = R.CFG.get("oldTownBox")
+        self.all = self.old = None
+        if self.box is None and gwr_by_egid:
+            from scipy.spatial import cKDTree
+            recs = [r for r in gwr_by_egid.values() if r.get("e") and r.get("n")]
+            xz = np.array([lv95_to_local(float(r["e"]), float(r["n"])) for r in recs]).reshape(-1, 2)
+            is_old = np.array([str(r.get("era")) == "8011" for r in recs], dtype=bool)
+            if is_old.any():
+                self.all, self.old = cKDTree(xz), cKDTree(xz[is_old])
+
+    def contains(self, lx, lz):
+        if self.box is not None:
+            x0, x1, z0, z1 = self.box
+            return x0 <= lx <= x1 and z0 <= lz <= z1
+        if self.old is None:
+            return False
+        n_old = len(self.old.query_ball_point((lx, lz), 40.0))
+        return n_old >= 9 and n_old >= 0.55 * max(1, len(self.all.query_ball_point((lx, lz), 40.0)))
+
+
+def load_hero_defs():
+    """data_pipeline/heroes.json: hand-made extras per building of this map, keyed by EGID, or by the
+    swissBUILDINGS3D gml:id where the object carries no EGID (no coordinates)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "heroes.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return {str(k): v for k, v in (json.load(f).get("heroes") or {}).items() if v.get("map", "zug") == R.HERO_MAP}
+
+
+HERO_KEYS = ("sign", "rink", "flags", "door", "banners", "towerFlag", "clock", "finial", "landmark")
+# A tower gets clock faces only if its sides are this wide (m)
+CLOCK_TOWER_SIDE = (2.5, 14.0)
+
+
+def hero_roof_extras(rec, extras, roof_rings, body, sample_h, lake_level):
+    """Hero extras that sit on the roof, worked out from the roof faces alone:
+    towerFlag = poles on the highest roof points, finial = ornament on the very top, clock = a face on
+    each side of the tower (the roof faces that start in the upper part of the building, around its top)."""
+    rings = [[(p[0] - ORIGIN_E, p[2] - lake_level, -(p[1] - ORIGIN_N)) for p in ring] for ring in roof_rings]
+    pts = [q for ring in rings for q in ring]
+    if not pts:
+        return
+    apex = max(pts, key=lambda q: q[1])
+    cen = body.centroid
+    rec["at"] = [round(cen.x, 1), round(cen.y, 1)]
+    if "towerFlag" in extras:
+        # One pole per tower or ridge end: the highest roof points that are at least 7 m apart
+        tops = []
+        for q in sorted(pts, key=lambda q: -q[1]):
+            if all(math.hypot(q[0] - t[0], q[2] - t[2]) > 7.0 for t in tops):
+                tops.append(q)
+                if len(tops) >= max(1, int(extras["towerFlag"].get("count", 1))):
+                    break
+        rec["towerFlag"] = {"pts": [[round(v, 2) for v in t] for t in tops], "colors": extras["towerFlag"].get("colors") or ["#ffffff"]}
+    if "finial" in extras:
+        rec["finial"] = {"x": round(apex[0], 2), "y": round(apex[1], 2), "z": round(apex[2], 2), "kind": extras["finial"].get("kind", "orb")}
+    if "clock" in extras:
+        gnd = sample_h(apex[0], apex[2])
+        cut = gnd + 0.55 * (apex[1] - gnd)
+        high = [(Polygon([(q[0], q[2]) for q in ring]).buffer(0), min(q[1] for q in ring)) for ring in rings if len(ring) >= 4 and min(q[1] for q in ring) >= cut]
+        high = [(g, y) for g, y in high if g.area > 0.05]
+        tower = None
+        for g in (_polys(unary_union([g for g, _ in high]).buffer(0.05)) if high else []):
+            if g.buffer(0.6).contains(Point(apex[0], apex[2])):
+                tower = g
+        if tower is None:
+            print(f"[heroes] {rec['egid']}: no tower found under the highest roof point, no clock")
+            return
+        eave = min(y for g, y in high if g.intersects(tower))
+        rect = tower.minimum_rotated_rectangle
+        c = list(rect.exterior.coords)[:4]
+        faces = []
+        for i in range(4):
+            a, b = c[i], c[(i + 1) % 4]
+            w = math.hypot(b[0] - a[0], b[1] - a[1])
+            if not (CLOCK_TOWER_SIDE[0] <= w <= CLOCK_TOWER_SIDE[1]):
+                continue
+            mx, mz = 0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])
+            nx, nz = mx - rect.centroid.x, mz - rect.centroid.y
+            nl = math.hypot(nx, nz) + 1e-9
+            nx, nz = nx / nl, nz / nl
+            r = min(1.7, 0.36 * w)
+            faces.append([round(mx + nx * 0.18, 2), round(eave - r - 0.7, 2), round(mz + nz * 0.18, 2), round(math.atan2(nx, nz), 4), round(r, 2)])
+        if faces:
+            rec["clock"] = {"faces": faces}
+        else:
+            print(f"[heroes] {rec['egid']}: tower sides outside {CLOCK_TOWER_SIDE} m, no clock")
+
+
+def hero_landmark(rec, spec, body, front, sample_h):
+    """A hero with a 'landmark' entry is a named place of its map (written to app/src/maps.json by
+    write_maps_index.py): centre = the building, fast-travel point = dry open ground before its entrance."""
+    if not spec.get("landmark"):
+        return
+    cen = body.centroid
+    keep_out = body.buffer(2.0)
+    cands = []
+    if front is not None:
+        cands += [(front["x"] + front["nx"] * d, front["z"] + front["nz"] * d) for d in (6.0, 9.0, 12.0, 16.0)]
+    reach = math.sqrt(body.area / math.pi)
+    for ring_r in (reach + 8.0, reach + 14.0, reach + 22.0, reach + 34.0):
+        cands += [(cen.x + ring_r * math.cos(k * math.pi / 8), cen.y + ring_r * math.sin(k * math.pi / 8)) for k in range(16)]
+    lm = dict(spec["landmark"], x=round(cen.x, 1), z=round(cen.y, 1))
+    for x, z in cands:
+        if MIN_X + 20 < x < MAX_X - 20 and MIN_Z + 20 < z < MAX_Z - 20 and sample_h(x, z) > 0.8 and not keep_out.contains(Point(x, z)):
+            lm["travel"] = {"x": round(x, 1), "z": round(z, 1)}
+            break
+    rec["landmark"] = lm
+
+
+def hero_record(egid, spec, roof_rings, wall_rings, body_polys, sample_h, lake_level, faces_street):
+    """Where a hero's extras go, worked out from its real surveyed shape -> manifest.heroes entry.
+
+    canopy = largest roof part with no building body beneath it; entrance wall = longest ground-level
+    wall that looks out under the canopy (without a canopy: longest wall facing a street)."""
+    extras = spec.get("extras") or {}
+    rec = {"egid": egid, "name": spec.get("name", "")}
+    body = unary_union(body_polys)
+    roof_fp = _roof_footprint(roof_rings)
+    canopy = None
+    if roof_fp is not None:
+        parts = _polys(roof_fp.difference(body.buffer(1.0)).buffer(-0.5).buffer(0.5), 25.0)
+        if parts:
+            canopy = max(parts, key=lambda g: g.area)
+
+    hero_roof_extras(rec, extras, roof_rings, body, sample_h, lake_level)
+
+    # Second pass (only if the first finds nothing): any outer ground wall, for buildings off the road
+    front = None
+    front_strict = False
+    for need_street, ring in [(True, r) for r in wall_rings] + [(False, r) for r in wall_rings]:
+        if not need_street and front_strict:
+            break
+        l3 = [(p[0] - ORIGIN_E, p[2] - lake_level, -(p[1] - ORIGIN_N)) for p in ring]
+        a = min(l3, key=lambda q: (q[0], q[2]))
+        b = max(l3, key=lambda q: (q[0], q[2]))
+        length = math.hypot(b[0] - a[0], b[2] - a[2])
+        ys = [q[1] for q in l3]
+        if length < STATION_FRONT_MIN_LEN or max(ys) - min(ys) < 4.5 or (front is not None and length <= front["len"]):
+            continue
+        dx, dz = (b[0] - a[0]) / length, (b[2] - a[2]) / length
+        mx, mz = 0.5 * (a[0] + b[0]), 0.5 * (a[2] + b[2])
+        nx, nz = dz, -dx
+        if body.contains(Point(mx + nx * 2.0, mz + nz * 2.0)):
+            nx, nz = -nx, -nz
+        if body.contains(Point(mx + nx * 2.0, mz + nz * 2.0)):
+            continue  # inner wall
+        gnd = sample_h(mx + nx * 0.5, mz + nz * 0.5)
+        if min(ys) > gnd + 1.0:
+            continue
+        if canopy is not None:
+            if not canopy.buffer(1.5).contains(Point(mx + nx * 3.0, mz + nz * 3.0)):
+                continue
+        elif need_street and not faces_street(mx, mz, nx, nz):
+            continue
+        front = {"x": mx, "z": mz, "nx": nx, "nz": nz, "dx": dx, "dz": dz, "len": length, "gnd": gnd, "top": max(ys)}
+        front_strict = need_street
+    hero_landmark(rec, spec, body, front, sample_h)
+    if front is None:
+        print(f"[heroes] {egid} {rec['name']}: no entrance wall found; " + ", ".join(k for k in HERO_KEYS if k in rec))
+        return rec
+    yaw = math.atan2(front["nx"], front["nz"])
+    nx, nz, dx, dz = front["nx"], front["nz"], front["dx"], front["dz"]
+
+    if "sign" in extras:
+        # Walls are stacked in several rings, so the height limit is the roof, not this ring's top
+        over = canopy if canopy is not None else Point(front["x"], front["z"]).buffer(3.0)
+        roof_low = min((min(p[2] for p in ring) - lake_level for ring in roof_rings
+                        if Polygon([lv95_to_local(p[0], p[1]) for p in ring]).buffer(0).intersection(over).area > 1.0), default=front["top"])
+        sx, sz, sy = front["x"] + nx * 0.25, front["z"] + nz * 0.25, max(front["gnd"] + 3.0, min(roof_low - 2.5, front["gnd"] + 7.0))
+        if canopy is not None:
+            # A wall under a deep canopy is hidden from above: the sign hangs from the canopy's outer edge
+            cen = canopy.centroid
+            off = (cen.x - front["x"]) * dx + (cen.y - front["z"]) * dz
+            out = max((x - front["x"]) * nx + (z - front["z"]) * nz for x, z in canopy.exterior.coords)
+            if out > 6.0:
+                sx, sz, sy = front["x"] + dx * off + nx * (out + 0.2), front["z"] + dz * off + nz * (out + 0.2), roof_low - 1.6
+        rec["sign"] = dict(extras["sign"], x=round(sx, 2), y=round(sy, 2), z=round(sz, 2), yaw=round(yaw, 4), len=round(front["len"], 1))
+    if "banners" in extras:
+        # Cloth banners hanging down the entrance wall, spread around its middle
+        n = max(1, int(extras["banners"].get("count", 2)))
+        top = min(front["top"] - 0.6, front["gnd"] + 9.5)
+        drop = min(6.0, top - front["gnd"] - 2.6)
+        if drop >= 1.8:
+            gap = min(front["len"] * 0.8 / n, 4.5)
+            rec["banners"] = {"pts": [[round(front["x"] + dx * (i - (n - 1) / 2) * gap + nx * 0.22, 2), round(top, 2),
+                                       round(front["z"] + dz * (i - (n - 1) / 2) * gap + nz * 0.22, 2)] for i in range(n)],
+                              "yaw": round(yaw, 4), "h": round(drop, 2), "colors": extras["banners"].get("colors") or ["#ffffff"]}
+    if "enter" in extras:
+        # In front of the entrance wall; under a deep canopy the roof would hide the door and the
+        # player from above, so there it stands at the canopy's outer edge (below the sign)
+        bx, bz, reach = front["x"], front["z"], 0.0
+        if canopy is not None:
+            cen = canopy.centroid
+            out = max((x - front["x"]) * nx + (z - front["z"]) * nz for x, z in canopy.exterior.coords)
+            if out > 6.0:
+                off = (cen.x - front["x"]) * dx + (cen.y - front["z"]) * dz
+                bx, bz, reach = front["x"] + dx * off, front["z"] + dz * off, out
+        rec["door"] = {"interior": extras["enter"]["interior"],
+                       "x": round(bx + nx * (reach + 2.0), 2), "z": round(bz + nz * (reach + 2.0), 2),
+                       "exitX": round(bx + nx * (reach + 5.0), 2), "exitZ": round(bz + nz * (reach + 5.0), 2)}
+    if canopy is not None:
+        cen = canopy.centroid
+        depth = max((x - front["x"]) * nx + (z - front["z"]) * nz for x, z in canopy.exterior.coords)
+        along = [(x - cen.x) * dx + (z - cen.y) * dz for x, z in canopy.exterior.coords]
+        span = max(along) - min(along)
+        if "rink" in extras:
+            rl, rw = min(60.0, span * 0.7), min(30.0, depth * 0.6)
+            inner = canopy.buffer(-1.5)
+            for _ in range(12):
+                c = [(cen.x + sx * dx * rl / 2 + sz * nx * rw / 2, cen.y + sx * dz * rl / 2 + sz * nz * rw / 2) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+                if inner.contains(Polygon(c)):
+                    hs = [sample_h(x, z) for x, z in c] + [sample_h(cen.x, cen.y)]
+                    if max(hs) - min(hs) < 0.6:
+                        rec["rink"] = {"x": round(cen.x, 2), "y": round(max(hs), 2), "z": round(cen.y, 2), "yaw": round(yaw, 4), "len": round(rl, 1), "w": round(rw, 1)}
+                    else:
+                        print(f"[heroes] {egid}: ground under the canopy is not level ({max(hs) - min(hs):.1f} m), no rink")
+                    break
+                rl *= 0.9
+                rw *= 0.9
+        if "flags" in extras:
+            n = max(1, int(extras["flags"].get("count", 4)))
+            off = (cen.x - front["x"]) * dx + (cen.y - front["z"]) * dz
+            pts = []
+            for i in range(n):
+                t = off + ((i + 0.5) / n - 0.5) * span * 0.9
+                fx = front["x"] + dx * t + nx * (depth + 3.0)
+                fz = front["z"] + dz * t + nz * (depth + 3.0)
+                pts.append([round(fx, 2), round(sample_h(fx, fz), 2), round(fz, 2)])
+            rec["flags"] = {"pts": pts, "colors": extras["flags"].get("colors") or ["#ffffff"]}
+    print(f"[heroes] {egid} {rec['name']}: " + ", ".join(k for k in HERO_KEYS if k in rec)
+          + (f"; canopy {canopy.area:.0f} m2" if canopy is not None else "; no canopy"))
+    return rec
+
+
+# Roofs over a rail corridor smaller than this (m2) are not listed in manifest.stationCanopies
+STATION_ROOF_MIN_AREA = 45.0
+# Shortest street-facing wall (m) of a station building that carries the station sign and clock
+STATION_FRONT_MIN_LEN = 8.0
+
+
+def station_canopy(poly, sample_h, roof_y):
+    """manifest.stationCanopies entry: bounding box of one roof piece that covers rail tracks."""
+    minx, minz, maxx, maxz = poly.bounds
+    c = poly.representative_point()
+    return {
+        "kind": "canopy",
+        "minX": round(minx, 2), "maxX": round(maxx, 2), "minZ": round(minz, 2), "maxZ": round(maxz, 2),
+        "groundY": round(above_lake(sample_h(c.x, c.y), 0.45), 2), "roofY": round(roof_y, 2),
+    }
 
 
 def _polys(geom, min_area=0.0):
@@ -2114,9 +2637,13 @@ def split_unsupported_roofs(roof_rings, av, lake_level, sample_h, stats=None):
             lids.extend((pg, y) for pg in _polys(lid.simplify(0.2), 4.0))
 
         sh = av.near("shelter", outside)
+        open_part = outside.difference(lid)
         if not sh.is_empty:
-            part = outside.difference(lid).intersection(sh.buffer(0.3))
+            part = open_part.intersection(sh.buffer(0.3))
             shelters.extend((pg, y) for pg in _polys(part, 6.0))
+            open_part = open_part.difference(sh.buffer(0.3))
+        # A roof reaching out over the tracks is a platform roof, surveyed as a shelter or not
+        shelters.extend((pg, y) for pg in _polys(open_part, 6.0) if av.over_rail(pg))
 
     kept = [r for i, r in enumerate(roof_rings) if i not in drop]
     return kept, extra, lids, shelters
@@ -2224,17 +2751,13 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
     roof_stats = {"lids": 0, "lid_m2": 0.0, "lids_flush": 0, "shelters": 0, "open_roofs": 0, "posts": 0, "parts": 0, "sites": 0, "ug_high_m2": 0.0, "ug_small_m2": 0.0, "open_low": 0, "open_noposts": 0}
     gwr_by_egid, gwr_spatial = load_gwr_lookup()
     gwr_matched = 0
-    all_gml = sorted(glob.glob(os.path.join(RAW_DIR, "citygml", "*.gml")))
-    # Only parse CityGML 1km tiles overlapping E=[2680..2683], N=[1221..1225] (3x faster!)
-    gml_files = [
-        p for p in all_gml
-        if any(f"_{te}-" in os.path.basename(p) or f"_{te}_" in os.path.basename(p) for te in (2680, 2681, 2682, 2683))
-        and any(f"-{tn}_" in os.path.basename(p) or f"_{tn}_" in os.path.basename(p) or f"-{tn}." in os.path.basename(p) for tn in (1221, 1222, 1223, 1224, 1225))
-    ] or all_gml
-    zyt_local = lv95_to_local(2681620.0, 1224465.0)  # (-380, -465) in ORIGIN_N=1224000!
-    zytturm_info = None
-    burg_info = None
-    st_oswald_info = None
+    # every swissBUILDINGS3D sheet cached for this map (buildings outside the world are skipped below)
+    gml_files = sorted(glob.glob(os.path.join(RAW_DIR, "citygml", "*.gml")))
+    # Monuments with a hand-built model in the game (regions.json 'monuments'): found by EGID or by a
+    # tall building at their LV95 position; 'replace' leaves the surveyed building out of the chunk.
+    monument_defs = [(key, md, lv95_to_local(float(md["e"]), float(md["n"]))) for key, md in R.CFG.get("monuments", {}).items()]
+    monuments = {}
+    old_town = OldTown(gwr_by_egid)
     station_canopies = []
 
     chunks = {}
@@ -2254,6 +2777,73 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
     seen_ids = set()
     total_exported = 0
     fp_stats = {}
+    station_fronts = []
+    hero_defs = load_hero_defs()
+    heroes_out = []
+    building_dump = [] if os.environ.get("ZUGOPIA_DUMP_BUILDINGS") else None
+
+    def emit_open_roof(ck, roof_rings, z_roof, roof_rise, lx, lz, cx_e, cx_n):
+        """Open roof without walls ('Offenes Gebaeude', 'Flugdach'): its REAL surveyed roof shape at its
+        real height, standing on posts. A roof over a rail corridor is a station roof: metal sheet,
+        listed in manifest.stationCanopies."""
+        # Lower than head height = cover / data oddity, not a shelter: skip flat low slabs,
+        # but keep pitched/arched canopies ('Flugdach') whose ridge clears >= 2.8 m while eaves dip lower.
+        gnd_c = sample_h(lx, lz)
+        min_clr = min(z_roof) - lake_level - gnd_c
+        max_clr = max(z_roof) - lake_level - gnd_c
+        if min_clr < 2.0 and not (roof_rise >= 1.5 and max_clr >= 2.8 and min_clr >= 0.35):
+            roof_stats["open_low"] += 1
+            return
+        ch = chunks[ck]
+        rgb = img_sampler.sample_rgb(cx_e, cx_n)
+        o_flat = (max(z_roof) - min(z_roof)) < 1.05
+        o_mat = classify_roof_material(rgb, o_flat, False) if not o_flat else 3
+        low_y = min(z_roof) - lake_level
+        faces = []
+        o_tris = []
+        for ring in roof_rings:
+            lp = [(p[0] - ORIGIN_E, p[2] - lake_level, -(p[1] - ORIGIN_N)) for p in ring]
+            for a, b, c in triangulate_3d_ring(lp):
+                o_tris.extend([a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]])
+            pg = Polygon([(p[0], p[2]) for p in lp]).buffer(0)
+            if not pg.is_empty:
+                faces.append((pg, lp))
+        if not faces:
+            return
+        outline = unary_union([f[0] for f in faces]).buffer(0.05, join_style=2).buffer(-0.05, join_style=2)
+        if av_roofs.over_rail(outline):
+            o_mat = 5
+            for pg in _polys(outline, STATION_ROOF_MIN_AREA):
+                station_canopies.append(station_canopy(pg, sample_h, low_y))
+        rb = ch["roofs"][o_mat]
+        rb.extend(o_tris)
+
+        def open_roof_y(px, pz):
+            pt = Point(px, pz)
+            for pg, lp in faces:
+                if pg.buffer(0.5).contains(pt):
+                    # plane through the face's first three vertices
+                    (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = lp[0], lp[1], lp[2]
+                    nx_ = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0)
+                    ny_ = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0)
+                    nz_ = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+                    if abs(ny_) > 1e-6:
+                        return y0 - (nx_ * (px - x0) + nz_ * (pz - z0)) / ny_
+            return low_y
+
+        for pg in _polys(outline, 2.0):
+            if o_flat:
+                # 0.28 m fascia so the slab reads as a roof, not as a sheet of paper
+                for ring in [pg.exterior] + list(pg.interiors):
+                    pts = list(ring.coords)
+                    for a, b in zip(pts[:-1], pts[1:]):
+                        push_quad(rb, (a[0], low_y - 0.28, a[1]), (b[0], low_y - 0.28, b[1]), (b[0], low_y, b[1]), (a[0], low_y, a[1]))
+                rb.extend(_flat_tris(pg, low_y - 0.28))
+            n_p = emit_posts(ch, pg, open_roof_y, sample_h, av_roofs)
+            roof_stats["posts"] += n_p
+            if n_p == 0:
+                roof_stats["open_noposts"] += 1
+        roof_stats["open_roofs"] += 1
 
     for gml_path in gml_files:
         for event, elem in ET.iterparse(gml_path, events=("end",)):
@@ -2328,130 +2918,32 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
             # swissBUILDINGS3D 3.0 extrudes wall bottoms ~2-7 m below ground into foundation skirts / basements
             # (putting 92 lakeside & lowland buildings, e.g. Chamerstrasse 11, Strandbad Zug & Park Tower, at y < -1 m).
             # Only skip volumes whose ROOF TOP itself fails to rise above lake level!
-            if max_elev - lake_level < 0.5:
+            # (on dry ground below the lake, past its outlet, the roof only has to clear that ground)
+            if max_elev - lake_level - min(0.0, sample_h(lx, lz)) < 0.5:
                 continue
 
-            # Detect Open-Air Canopies & Zug Bahnhof Overarching Glass Concourse (EGID 190204092 or wall-less floating roofs):
-            # Render as airy open-frame glass & steel canopies on slender pillars instead of solid blocks burying tracks!
-            is_zug_bahnhof_hall = (egid == "190204092") or (abs(lx - (-385.4)) < 25.0 and abs(lz - (-1341.0)) < 35.0 and span_x > 70 and span_z > 140)
-            if len(wall_rings) == 0 and not is_zug_bahnhof_hall:
-                # Open roof without walls ('Offenes Gebaeude', 'Flugdach'): draw its REAL surveyed roof
-                # shape at its real height, standing on posts (was: axis-aligned glass box).
-                # Small duplicate sub-canopies completely inside the main Zug Bahnhof glass hall stay skipped.
-                if -445 <= lx <= -325 and -1455 <= lz <= -1235:
-                    continue
-                # Lower than head height = cover / data oddity, not a shelter: skip flat low slabs,
-                # but keep pitched/arched canopies ('Flugdach') whose ridge clears >= 2.8 m while eaves dip lower.
-                gnd_c = sample_h(lx, lz)
-                min_clr = min(z_roof) - lake_level - gnd_c
-                max_clr = max(z_roof) - lake_level - gnd_c
-                if min_clr < 2.0 and not (roof_rise >= 1.5 and max_clr >= 2.8 and min_clr >= 0.35):
-                    roof_stats["open_low"] += 1
-                    continue
-                ch = chunks[ck]
-                rgb = img_sampler.sample_rgb(cx_e, cx_n)
-                o_flat = (max(z_roof) - min(z_roof)) < 1.05
-                o_mat = classify_roof_material(rgb, o_flat, False) if not o_flat else 3
-                rb = ch["roofs"][o_mat]
-                faces = []
-                for ring in roof_rings:
-                    lp = [(p[0] - ORIGIN_E, p[2] - lake_level, -(p[1] - ORIGIN_N)) for p in ring]
-                    for a, b, c in triangulate_3d_ring(lp):
-                        rb.extend([a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]])
-                    pg = Polygon([(p[0], p[2]) for p in lp]).buffer(0)
-                    if not pg.is_empty:
-                        faces.append((pg, lp))
-                if not faces:
-                    continue
-                outline = unary_union([f[0] for f in faces]).buffer(0.05, join_style=2).buffer(-0.05, join_style=2)
-                low_y = min(z_roof) - lake_level
-
-                def open_roof_y(px, pz, faces=faces, low_y=low_y):
-                    pt = Point(px, pz)
-                    for pg, lp in faces:
-                        if pg.buffer(0.5).contains(pt):
-                            # plane through the face's first three vertices
-                            (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = lp[0], lp[1], lp[2]
-                            nx_ = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0)
-                            ny_ = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0)
-                            nz_ = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-                            if abs(ny_) > 1e-6:
-                                return y0 - (nx_ * (px - x0) + nz_ * (pz - z0)) / ny_
-                    return low_y
-
-                for pg in _polys(outline, 2.0):
-                    if o_flat:
-                        # 0.28 m fascia so the slab reads as a roof, not as a sheet of paper
-                        for ring in [pg.exterior] + list(pg.interiors):
-                            pts = list(ring.coords)
-                            for a, b in zip(pts[:-1], pts[1:]):
-                                push_quad(rb, (a[0], low_y - 0.28, a[1]), (b[0], low_y - 0.28, b[1]), (b[0], low_y, b[1]), (a[0], low_y, a[1]))
-                        rb.extend(_flat_tris(pg, low_y - 0.28))
-                    n_p = emit_posts(ch, pg, open_roof_y, sample_h, av_roofs)
-                    roof_stats["posts"] += n_p
-                    if n_p == 0:
-                        roof_stats["open_noposts"] += 1
-                roof_stats["open_roofs"] += 1
+            if len(wall_rings) == 0:
+                emit_open_roof(ck, roof_rings, z_roof, roof_rise, lx, lz, cx_e, cx_n)
                 continue
 
-            is_open_canopy = is_zug_bahnhof_hall
-            if is_open_canopy:
-                # Export clean canopy footprint & exact roof elevation for open-frame glass/steel rendering!
-                min_lx, max_lx = min(e_vals) - ORIGIN_E, max(e_vals) - ORIGIN_E
-                min_lz, max_lz = -(max(n_vals) - ORIGIN_N), -(min(n_vals) - ORIGIN_N)
-                gnd_y = max(0.45, sample_h(lx, lz))
-                roof_y = float(np.percentile(z_roof, 65)) - lake_level
-                # Skip small duplicate sub-canopies completely inside the main Zug Bahnhof glass hall
-                if not is_zug_bahnhof_hall and (-445 <= lx <= -325 and -1455 <= lz <= -1235):
-                    continue
-                if roof_y - gnd_y >= 2.8 and span_x * span_z >= 45.0:
-                    station_canopies.append({
-                        "kind": "bahnhof_hall" if is_zug_bahnhof_hall else "canopy",
-                        "minX": round(min_lx, 2),
-                        "maxX": round(max_lx, 2),
-                        "minZ": round(min_lz, 2),
-                        "maxZ": round(max_lz, 2),
-                        "groundY": round(gnd_y, 2),
-                        "roofY": round(min(gnd_y + 13.5, roof_y), 2),
-                    })
+            replaced = False
+            for key, md, (m_x, m_z) in monument_defs:
+                if (md.get("egid") and egid == md["egid"]) or (math.hypot(lx - m_x, lz - m_z) < md["r"] and total_h > md["minH"]):
+                    info = {
+                        "cx": round(lx, 2),
+                        "cz": round(lz, 2),
+                        "baseY": round(min_elev - lake_level, 2),
+                        "h": round(total_h, 2),
+                    }
+                    monuments[key] = info
+                    if md.get("replace"):
+                        # Collider matches the hand-built model (boxes around its centre), not the CityGML bbox
+                        add_collider(chunks, unary_union([shp_box(info["cx"] + a, info["cz"] + b, info["cx"] + c, info["cz"] + d)
+                                                          for a, b, c, d in md["collider"]]))
+                        replaced = True
+                        break
+            if replaced:
                 continue
-
-            if math.hypot(lx - zyt_local[0], lz - zyt_local[1]) < 18.0 and total_h > 25.0:
-                zytturm_info = {
-                    "cx": round(lx, 2),
-                    "cz": round(lz, 2),
-                    "baseY": round(min_elev - lake_level, 2),
-                    "h": round(total_h, 2),
-                }
-                # Collider matches the drawn hero model base (8.2 m square, see buildZytturmHero), not the CityGML bbox
-                zx, zz = zytturm_info["cx"], zytturm_info["cz"]
-                add_collider(chunks, shp_box(zx - 4.1, zz - 4.1, zx + 4.1, zz + 4.1))
-                continue
-
-            # Bespoke Hero Half-Timbered Burg Zug Castle Keep (KGS_NR7325, EGID 322322)
-            if egid == "322322" or (math.hypot(lx - (-257.4), lz - (-357.9)) < 12.0 and total_h > 20.0):
-                burg_info = {
-                    "cx": round(lx, 2),
-                    "cz": round(lz, 2),
-                    "baseY": round(min_elev - lake_level, 2),
-                    "h": round(total_h, 2),
-                }
-                # Collider matches the drawn hero model (13.6 x 12.2 m keep + east museum wing, see buildBurgZugHero)
-                bx, bz = burg_info["cx"], burg_info["cz"]
-                add_collider(chunks, unary_union([
-                    shp_box(bx - 6.8, bz - 6.1, bx + 6.8, bz + 6.1),
-                    shp_box(bx + 4.5, bz - 4.4, bx + 12.7, bz + 6.0),
-                ]))
-                continue
-
-            # Late-Gothic Kirche St. Oswald (KGS_NR7326, EGID 191781397) — keep CityGML stone nave & 57m Gothic spire + add gilded cross!
-            if egid == "191781397" or (math.hypot(lx - (-318.4), lz - (-366.0)) < 18.0 and total_h > 45.0):
-                st_oswald_info = {
-                    "cx": round(lx, 2),
-                    "cz": round(lz, 2),
-                    "baseY": round(min_elev - lake_level, 2),
-                    "h": round(total_h, 2),
-                }
 
             ch = chunks[ck]
             ch["bcount"] += 1
@@ -2460,7 +2952,7 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
             roof_rgb = img_sampler.sample_rgb(cx_e, cx_n)
             # Stepped flat roofs rise more than a metre yet are not pitched: go by the level area too
             is_flat = roof_rise < 1.05 or level_share(roof_rings) > 0.75
-            in_altstadt = (-510 <= lx <= -220 and -620 <= lz <= -280)
+            in_altstadt = old_town.contains(lx, lz)
             bldg_base_y = min_elev - lake_level
 
             # Join Official Swiss Federal Building & Dwelling Register (BFS GWR) by EGID or <=16m LV95 centroid!
@@ -2489,7 +2981,7 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
 
             is_castle_wall = ("Mauer" in obj_art)
             is_sacral = ("Kirche" in obj_art or "Sakral" in obj_art or "Kapelle" in obj_art or "Turm" in obj_art or gwr_klas in (1272, 1273))
-            is_alpine_chalet = (gwr_klas in (1271, 1274)) or (bldg_base_y > 105.0 and not is_flat)
+            is_alpine_chalet = (gwr_klas in (1271, 1274)) or (bldg_base_y > MOUNTAIN_Y and not is_flat)
             is_pre1946 = in_altstadt or (gwr_year is not None and gwr_year < 1946) or (gwr_era in (8011, 8012))
             is_modern = (
                 is_flat
@@ -2553,9 +3045,15 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                 else:
                     roof_stats["lids_flush"] += 1
                 roof_stats["lid_m2"] += lid.area
+            is_station = False  # a building whose roof reaches out over the tracks
+            front = None        # its longest wall that faces a street: sign and clock go there
             for sh, sh_y in shelters:
                 roof_stats["posts"] += emit_posts(ch, sh, lambda px, pz, y=sh_y: y, sample_h, av_roofs)
                 roof_stats["shelters"] += 1
+                if av_roofs.over_rail(sh):
+                    is_station = True
+                    if sh.area >= STATION_ROOF_MIN_AREA:
+                        station_canopies.append(station_canopy(sh, sample_h, sh_y))
             if has_parts:
                 roof_stats["parts"] += 1
 
@@ -2609,6 +3107,16 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                         p_end[0] + ins_x, st, p_end[2] + ins_z,
                         p_start[0] + ins_x, st, p_start[2] + ins_z,
                     ])
+
+                if is_station and edge_len >= STATION_FRONT_MIN_LEN and w_h >= 4.5 and (front is None or edge_len > front[0]):
+                    sdx = (p_end[0] - p_start[0]) / edge_len
+                    sdz = (p_end[2] - p_start[2]) / edge_len
+                    snx, snz = sdz, -sdx
+                    if (mx_p - lx) * snx + (mz_p - lz) * snz < 0:
+                        snx, snz = -snx, -snz
+                    s_gnd = sample_h(mx_p + snx * 0.5, mz_p + snz * 0.5)
+                    if w_min_y <= s_gnd + 1.0 and faces_street(mx_p, mz_p, snx, snz):
+                        front = (edge_len, mx_p + snx * 0.2, min(w_max_y - 1.3, s_gnd + 6.5), mz_p + snz * 0.2, math.atan2(snx, snz))
 
                 # Never place apartment windows or doors on medieval defensive castle/city walls ('Mauer gross')!
                 if not is_castle_wall and not is_site and win_used < MAX_WINDOWS and edge_len >= 4.2 and w_h >= 3.2:
@@ -2689,18 +3197,36 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                             ch["windows"].extend([wx, wy, wz, yaw, float(win_style)])
                             win_used += 1
 
+            if front is not None:
+                station_fronts.append({"x": round(front[1], 2), "y": round(front[2], 2), "z": round(front[3], 2),
+                                       "yaw": round(front[4], 4), "len": round(front[0], 1)})
+
             # Footprint from what is actually drawn as building (lids have their own collider)
             fp_rings = roof_rings
             if lids:
                 fp_rings = list(draw_rings)
                 for k in range(0, len(extra_tris), 9):
                     fp_rings.append([(extra_tris[k + j] + ORIGIN_E, ORIGIN_N - extra_tris[k + j + 2], extra_tris[k + j + 1] + lake_level) for j in (0, 3, 6)])
-            fps, fp_src = footprint_polygons(fp_rings, wall_rings)
+            fps, fp_src = footprint_polygons(fp_rings, wall_rings, [sh for sh, _ in shelters])
             fp_stats[fp_src] = fp_stats.get(fp_src, 0) + 1
             if not fps:
                 fps = [shp_box(lx - span_x * 0.5, lz - span_z * 0.5, lx + span_x * 0.5, lz + span_z * 0.5)]
             for fp in fps:
                 add_collider(chunks, fp)
+            hero_key = egid if egid in hero_defs else gid
+            if hero_key in hero_defs:
+                heroes_out.append(hero_record(hero_key, hero_defs[hero_key], roof_rings, wall_rings, fps, sample_h, lake_level, faces_street))
+            if building_dump is not None:
+                building_dump.append({"egid": egid, "gid": gid, "x": round(lx, 1), "z": round(lz, 1), "h": round(total_h, 1),
+                                      "baseY": round(bldg_base_y, 1), "area": round(sum(fp.area for fp in fps)), "art": obj_art,
+                                      "addr": (gwr or {}).get("addr"), "klas": gwr_klas, "year": gwr_year})
+
+    for missing in sorted(set(hero_defs) - {h["egid"] for h in heroes_out}):
+        print(f"[heroes] {missing} from heroes.json is not a drawn building")
+    if building_dump is not None:
+        # ZUGOPIA_DUMP_BUILDINGS=<file>: one line per drawn building, to look up the key of a new hero
+        with open(os.environ["ZUGOPIA_DUMP_BUILDINGS"], "w", encoding="utf-8") as f:
+            json.dump(building_dump, f)
 
     # Surveyed AV retaining / garden walls: low colliders (hoppable), after all buildings
     for wp in wall_colliders:
@@ -2741,14 +3267,14 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
         total_kb += kb
         active_chunks.append({"cx": cx, "cz": cz, "hasGround": has_ground, "buildings": ch["bcount"], "trees": len(trees), "kb": round(kb, 1)})
 
-    print(f"[citygml] exported {total_exported} EXACT Zug buildings ({gwr_matched} joined to official BFS GWR!) + {len(station_canopies)} open canopies + {total_trees} trees in {len(active_chunks)} 500m chunks ({total_kb/1024:.2f} MB)")
+    print(f"[citygml] exported {total_exported} surveyed buildings ({gwr_matched} joined to official BFS GWR!) + {len(station_canopies)} open canopies + {total_trees} trees in {len(active_chunks)} 500m chunks ({total_kb/1024:.2f} MB)")
     print(f"[roofs] {roof_stats['lids']} underground lids -> solid decks, {roof_stats['lids_flush']} flush lids left to the terrain ({roof_stats['lid_m2']:.0f} m2 no longer floating); "
           f"{roof_stats['open_roofs']} open roofs + {roof_stats['shelters']} attached shelters on {roof_stats['posts']} posts; "
           f"{roof_stats['parts']} multi-part buildings; {roof_stats['sites']} construction sites")
     print(f"[roofs] left as roof over underground buildings: {roof_stats['ug_high_m2']:.0f} m2 more than 2.5 m above ground (cantilevers), {roof_stats['ug_small_m2']:.0f} m2 in slivers < 25 m2; "
-          f"{roof_stats['open_low']} wall-less roofs below 2 m skipped, {roof_stats['open_noposts']} open roof pieces without any post")
+          f"{roof_stats['open_low']} wall-less roofs below 2 m skipped, {roof_stats['open_noposts']} open roof pieces without any post; {len(station_fronts)} station fronts")
     print(f"[colliders] exact building footprints: {fp_stats.get('walls', 0)} from drawn wall lines, {fp_stats.get('roof', 0)} from roof outline (walls not closed)")
-    return active_chunks, zytturm_info, burg_info, st_oswald_info, station_canopies
+    return active_chunks, monuments, station_canopies, station_fronts, heroes_out
 
 
 def nearest_tangent_yaw(x, z, lines):
@@ -2784,7 +3310,7 @@ def apply_tlm_stop_corrections(transit_stops, sample_h, rail_2d, major_roads_2d,
     Snap BAV stops that sit >15 m from their surveyed swissTLM3D TLM_HALTESTELLE position to the
     surveyed point, recomputing terrain height y and road/rail tangent yaw at the corrected location.
     """
-    path = os.path.join(RAW_DIR, "tlm3d_haltestelle_zug_v4.json")
+    path = R.tlm_file("haltestelle")
     if os.environ.get("ZUGOPIA_NO_TLM_STOPS") or not os.path.exists(path):
         return 0
     with open(path, encoding="utf-8") as f:
@@ -2835,7 +3361,7 @@ def apply_tlm_stop_corrections(transit_stops, sample_h, rail_2d, major_roads_2d,
             tx, tz = t["x"], t["z"]
             s["x"] = tx
             s["z"] = tz
-            s["y"] = round(max(0.35, sample_h(tx, tz)), 2)
+            s["y"] = round(above_lake(sample_h(tx, tz), 0.35), 2)
             if s["mode"] in ("train", "funicular"):
                 s["yaw"] = nearest_tangent_yaw(tx, tz, rail_2d)
             elif s["mode"] == "ship":
@@ -2849,12 +3375,14 @@ def apply_tlm_stop_corrections(transit_stops, sample_h, rail_2d, major_roads_2d,
     return corrected
 
 
-def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_lines, av_crosswalk_pts):
+def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_lines):
     rail_2d = [[(p[0], p[2]) for p in t["pts"]] for t in carved_tracks]
     major_roads_2d = [pts for cls, pts in road_lines if cls in ("primary", "secondary", "tertiary", "minor")]
 
-    with open(os.path.join(RAW_DIR, "bav_transit_zug_baar.json"), encoding="utf-8") as f:
-        raw_stops = json.load(f)
+    raw_stops = []
+    if os.path.exists(R.BAV_FILE):
+        with open(R.BAV_FILE, encoding="utf-8") as f:
+            raw_stops = json.load(f)
 
     transit_stops = []
     for s in raw_stops:
@@ -2866,7 +3394,7 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
         lx, lz = lv95_to_local(e, n)
         if not (MIN_X <= lx <= MAX_X and MIN_Z <= lz <= MAX_Z):
             continue
-        ly = max(0.35, sample_h(lx, lz))
+        ly = above_lake(sample_h(lx, lz), 0.35)
         m_de = a.get("verkehrsmittel_de", "")
         if m_de == "Zug":
             mode = "train"
@@ -2892,9 +3420,8 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
 
     apply_tlm_stop_corrections(transit_stops, sample_h, rail_2d, major_roads_2d)
 
-    # Real City of Zug Stadtmobiliar
-    with open(os.path.join(RAW_DIR, "stadtmobiliar_zug.geojson"), encoding="utf-8") as f:
-        sm = json.load(f)
+    # A town's own street furniture register (Stadtmobiliar), where there is one
+    sm = load_city_geojson("stadtmobiliar")
     fountains, benches, playgrounds, bins = [], [], [], []
     for feat in sm.get("features", []):
         geom = feat.get("geometry")
@@ -2906,7 +3433,7 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
         if not (MIN_X <= lx <= MAX_X and MIN_Z <= lz <= MAX_Z):
             continue
         ly = sample_h(lx, lz)
-        if ly < 0.3:
+        if LAKE_FLOOR < ly < 0.3:
             continue
         kat = feat.get("properties", {}).get("kategorie", "")
         pt = [round(lx, 1), round(ly, 2), round(lz, 1)]
@@ -2969,10 +3496,10 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
     print(f"[props] benches oriented: lake-facing={n_lake}, path-aligned={n_path}, dropped (no reference)={n_dropped}, "
           f"skipped (overlapping cluster)={n_overlap}, kept={len(benches)}")
 
-    # Real Zug POIs & Cafés
-    with open(os.path.join(RAW_DIR, "pois_zug.geojson"), encoding="utf-8") as f:
-        pj = json.load(f)
+    # A town's own POIs & cafés, where there are any
+    pj = load_city_geojson("pois")
     cafes, pois = [], []
+    seen_venues = set()
     for feat in pj.get("features", []):
         geom = feat.get("geometry")
         if not geom or geom.get("type") != "Point":
@@ -2983,17 +3510,21 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
         if not (MIN_X <= lx <= MAX_X and MIN_Z <= lz <= MAX_Z):
             continue
         ly = sample_h(lx, lz)
-        if ly < 0.3:
+        if LAKE_FLOOR < ly < 0.3:
             continue
         props = feat.get("properties", {})
         kat = str(props.get("kategorie") or "")
         title = str(props.get("name") or props.get("bildbeschreibungen_deutsch") or "").replace("Foto: ", "").replace("Foto:", "").strip()
         if title and "©" not in title and ":" not in title and len(title) <= 30:
             pois.append({"x": round(lx, 1), "y": round(ly, 2), "z": round(lz, 1), "name": title, "kat": kat})
-        if kat in ("cafe", "restaurant", "bar"):
+        # The file has one feature per photo: keep each venue once. These are address markers only;
+        # the terraces are placed by tlm_layers/bake_cafes.py.
+        venue = props.get("poi_id") or (round(lx, 1), round(lz, 1))
+        if kat in ("cafe", "restaurant", "bar") and venue not in seen_venues:
+            seen_venues.add(venue)
             cafes.append([round(lx, 1), round(ly, 2), round(lz, 1)])
 
-    # Road-edge vintage streetlamps spaced neatly every 36m along Zug primary/secondary streets!
+    # Road-edge vintage streetlamps spaced neatly every 36m along primary/secondary streets!
     streetlamps = []
     seen_lamp_cells = set()
     for cls, pts in road_lines:
@@ -3025,8 +3556,8 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
     alpine_fences = []
     seen_fence_cells = set()
 
-    # Guaranteed trailhead signposts right beside Zugerberg Top & Schönegg stations!
-    for (sx, sz, syaw) in [(1003.5, 1933.0, 0.45), (1016.0, 1918.0, -0.8), (94.5, 1188.5, 0.65)]:
+    # Hand-placed trailhead signposts beside mountain stations (regions.json 'handTrailSigns': x, z, yaw)
+    for (sx, sz, syaw) in [tuple(float(v) for v in t) for t in R.CFG.get("handTrailSigns", [])]:
         sy = sample_h(sx, sz)
         trail_signs.append({"x": round(sx, 1), "y": round(sy, 2), "z": round(sz, 1), "yaw": syaw, "mountain": True})
         seen_sign_cells.add((int(sx // 60), int(sz // 60)))
@@ -3047,7 +3578,7 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
             if sc not in seen_sign_cells:
                 seen_sign_cells.add(sc)
                 yaw = round(math.atan2(nx_p - px, nz_p - pz), 2)
-                trail_signs.append({"x": round(px, 1), "y": round(py, 2), "z": round(pz, 1), "yaw": yaw, "mountain": py > 100.0})
+                trail_signs.append({"x": round(px, 1), "y": round(py, 2), "z": round(pz, 1), "yaw": yaw, "mountain": py > MOUNTAIN_Y - 5.0})
 
         # Rustic alpine split-rail timber fences bordering mountain Wanderwege above 530m a.s.l.!
         dense_w = resample_polyline(wpts, spacing=3.8)
@@ -3060,7 +3591,7 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
             if not (MIN_X + 30 <= x0 <= MAX_X - 30 and MIN_Z + 30 <= z0 <= MAX_Z - 30):
                 continue
             y0 = sample_h(x0, z0)
-            if y0 < 115.0:
+            if y0 < MOUNTAIN_Y + 10.0:
                 continue
             dx, dz = x1 - x0, z1 - z0
             dl = math.hypot(dx, dz) + 1e-6
@@ -3074,29 +3605,11 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
             fy = sample_h(fx, fz)
             alpine_fences.append({"x": round(fx, 1), "y": round(fy, 2), "z": round(fz, 1), "yaw": round(math.atan2(dx, dz), 3)})
 
-    # Official Swiss Yellow Pedestrian Zebra Crosswalks ('Gelbe Fussgängerstreifen') at AV Verkehrsinsel & urban BAV stops!
-    crosswalks = []
-    seen_cw_cells = set()
-    cw_candidates = list(av_crosswalk_pts) + [(s["x"], s["z"]) for s in transit_stops if s["mode"] == "bus" and s["y"] < 90.0]
-    # Also include key Bahnhofstrasse / Kolinplatz / Landsgemeindeplatz crossings!
-    cw_candidates.extend([(-328.0, -1332.0), (-326.0, -1298.0), (-378.0, -442.0), (-474.0, -582.0)])
-    for cwx, cwz in cw_candidates:
-        if not (MIN_X + 25 <= cwx <= MAX_X - 25 and MIN_Z + 25 <= cwz <= MAX_Z - 25):
-            continue
-        cwy = sample_h(cwx, cwz)
-        if cwy < 0.45 or cwy > 120.0:
-            continue
-        cell = (int(cwx // 24), int(cwz // 24))
-        if cell in seen_cw_cells:
-            continue
-        seen_cw_cells.add(cell)
-        yaw = nearest_tangent_yaw(cwx, cwz, major_roads_2d)
-        crosswalks.append({"x": round(cwx, 1), "y": round(cwy, 2), "z": round(cwz, 1), "yaw": yaw})
-
+    # Zebra crossings are derived in tlm_layers/bake_ground_detail.py (tlm/roadmarks.json).
     print(
         f"[props] transit={len(transit_stops)} (aligned!), fountains={len(fountains)}, benches={len(benches)}, "
         f"playgrounds={len(playgrounds)}, cafes={len(cafes)}, road_lamps={len(streetlamps)}, "
-        f"trail_signs={len(trail_signs)}, alpine_fences={len(alpine_fences)}, crosswalks={len(crosswalks)}"
+        f"trail_signs={len(trail_signs)}, alpine_fences={len(alpine_fences)}"
     )
     return transit_stops, {
         "fountains": fountains,
@@ -3108,12 +3621,12 @@ def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_li
         "streetlamps": streetlamps,
         "trailSigns": trail_signs,
         "alpineFences": alpine_fences,
-        "crosswalks": crosswalks,
     }
 
 
 def main():
     lake_level, rel, cols, rows, step = load_raw_4m_dem()
+    R.set_lake_level(lake_level)
     rail_lines, road_lines, forest_polys, rivers_2d, road_bridges_2d, rail_tunnels_2d, road_tunnels_2d = extract_vt_features()
 
     # 1. CARVE smooth railway beds directly into the 4m DEM!
@@ -3127,6 +3640,7 @@ def main():
     tlm_streams = load_tlm_streams(lake_level)
     if tlm_streams:
         carve_stream_beds(rel, cols, rows, step, tlm_streams, tlm_roads, rail_info["d_surf"])
+    settle_lake_level(rel, cols, rows, step)
     sample_h = make_sampler(rel, cols, rows, step)
     track_h = make_track_height(carved_tracks, sample_h)
 
@@ -3156,7 +3670,7 @@ def main():
     ww_lines = load_wanderwege_lines()
 
     # 3. Bake 100% Amtliche Vermessung 512x512 ground surface maps + swisstopo Wanderwege per 500m chunk!
-    av_forest_polys, blocked_grid, av_crosswalk_pts = bake_av_ground_maps(rel, cols, rows, step, road_lines, forest_polys, ww_lines)
+    av_forest_polys, blocked_grid = bake_av_ground_maps(rel, cols, rows, step, road_lines, forest_polys, ww_lines)
 
     # 4. Collect trees (Baumkataster + true AV Zugerberg forests + Wytweide spruce clusters) & parse CityGML!
     trees_by_chunk = collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, rows, step)
@@ -3169,29 +3683,37 @@ def main():
     wall_colliders = []
     build_av_structures(sample_h, wall_colliders, road_bridges=road_bridges_3d,
                         rail_bridges=[t["pts"] for t in render_tracks if t["bridge"]])
-    active_chunks, zytturm_info, burg_info, st_oswald_info, station_canopies = parse_citygml_chunks(
+    active_chunks, monuments, station_canopies, station_fronts, heroes = parse_citygml_chunks(
         lake_level, sample_h, trees_by_chunk, wall_colliders, no_post_lines=[tr["pts"] for tr in carved_tracks],
         street_lines=([r["pts"] for r in tlm_roads if r["level"] == "surface" and not r["foot"] and r["w"] >= 4.0]
                       if tlm_roads else [pts for cls, pts in road_lines if cls not in ("path", "track")]))
 
     # 5. Extract road/rail-aligned BAV transit stops, Wanderwege signposts/fences & real Zug Stadtmobiliar + 3D AV Einzelobjekte!
-    transit_stops, props = extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_lines, av_crosswalk_pts)
+    transit_stops, props = extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_lines)
     bus_routes, ship_route = select_bus_and_ship_routes(sample_h, road_lines, transit_stops)
 
     manifest = {
         "meta": {
-            "name": "City of Zug & Zugerberg — 3D Diorama",
+            "id": R.ID,
+            "name": f"{R.TITLE} — 3D Diorama",
             "originLV95": [ORIGIN_E, ORIGIN_N],
             "bounds": {"minX": MIN_X, "maxX": MAX_X, "minZ": MIN_Z, "maxZ": MAX_Z},
             "chunkSize": CHUNK_SIZE,
             "lakeLevel": round(lake_level, 2),
+            # null on a map without a lake: the game then draws no lake surface, boat or ship
+            "lake": R.LAKE["label"] if R.LAKE else None,
+            "lakeFloor": LAKE_FLOOR if HAS_LOWLAND else None,
+            # local y of the mountain line (alpine gravel, sub-alpine trees), null on a lowland map
+            "mountainY": round(MOUNTAIN_Y, 2) if math.isfinite(MOUNTAIN_Y) else None,
             "heightmap": {"cols": cols, "rows": rows, "step": step, "offset": -10.0, "scale": 50.0},
         },
         "chunks": active_chunks,
-        "zytturm": zytturm_info,
-        "burgZug": burg_info,
-        "stOswald": st_oswald_info,
+        "zytturm": monuments.get("zytturm"),
+        "burgZug": monuments.get("burgZug"),
+        "stOswald": monuments.get("stOswald"),
         "stationCanopies": station_canopies,
+        "stationFronts": station_fronts,
+        "heroes": heroes,
         "roadBridges": road_bridges_3d,
         "tunnelPortals": tunnel_portals,
         "transitStops": transit_stops,

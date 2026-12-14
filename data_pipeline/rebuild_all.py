@@ -1,14 +1,21 @@
 """
-Runs the whole offline pipeline in dependency order: the core world build, then every script that
-reads its outputs (swissTLM3D plug-in layers, place names, lake depth, the HUD map) and the collider check.
+Runs the whole offline pipeline of one map in dependency order: the core world build, then every script
+that reads its outputs (swissTLM3D plug-in layers, place names, lake depth, the HUD map), the collider check
+and, when it exists, write_maps_index.py.
 
-    python data_pipeline\\rebuild_all.py            # everything
-    python data_pipeline\\rebuild_all.py --layers   # skip the core build, rerun only what depends on it
+    python data_pipeline\\rebuild_all.py                    # everything (Zug)
+    python data_pipeline\\rebuild_all.py --layers           # skip the core build, rerun only what depends on it
+    python data_pipeline\\rebuild_all.py --region seengen   # another map from regions.json (or ZUGOPIA_REGION)
+
+region.py takes --region off the command line and exports ZUGOPIA_REGION, so every child script builds the
+same map; ZUGOPIA_OUT (a scratch output folder) is inherited the same way.
 """
 import os
 import subprocess
 import sys
 import time
+
+import region as R  # the map being built: --region, see region.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -25,13 +32,20 @@ DEPENDENTS = [
     "tlm_layers/build_names.py",             # needs terrain_height_4m.bin
     "tlm_layers/bake_lake_bathymetry.py",    # needs terrain_height_4m.bin
     "tlm_layers/bake_ground_detail.py",      # needs the t_*.png splat maps
+    "tlm_layers/bake_cafes.py",              # needs the d_*.png carriageway distance from the bake above
     "bake_ui_map.py",
     "verify_colliders.py",
 ]
+MAPS_INDEX = "write_maps_index.py"  # the list of maps the game offers: rewritten last, once this map is built
 
 
 def main():
+    # a step's last line may hold characters the console code page lacks (place names): never fail on printing
+    sys.stdout.reconfigure(errors="replace")
     scripts = DEPENDENTS if "--layers" in sys.argv else CORE + DEPENDENTS
+    if os.path.exists(os.path.join(HERE, MAPS_INDEX)):
+        scripts = scripts + [MAPS_INDEX]
+    print(f"[rebuild] map '{R.ID}' ({R.TITLE}) -> {R.OUT_DIR}")
     failed = []
     for rel in scripts:
         t0 = time.time()

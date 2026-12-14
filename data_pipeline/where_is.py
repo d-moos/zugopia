@@ -1,6 +1,6 @@
 """What is at a world position? Resolves the x z of a feedback pin to the source records.
 
-    python data_pipeline\\where_is.py <x> <z>
+    python data_pipeline\\where_is.py [--region <id>] <x> <z>
 
 Prints the swissBUILDINGS3D building(s) there (with the GWR register entry), the AV ground
 cover class and the AV single objects (walls, stairs, piers, ...) within a few metres.
@@ -15,8 +15,9 @@ import xml.etree.ElementTree as ET
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
-ORIGIN_E, ORIGIN_N, LAKE_LEVEL = 2682000.0, 1224000.0, 413.72
-RAW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "raw")
+import region as R  # the map the pin is on: --region, see region.py
+
+ORIGIN_E, ORIGIN_N, LAKE_LEVEL = R.ORIGIN_E, R.ORIGIN_N, R.lake_level()
 NEAR = 3.0  # metres: roof eaves overhang the wall line by up to ~1.3 m, plus click slack
 
 
@@ -32,7 +33,7 @@ def coords(pos_list, dim):
 def tile_files(e, n):
     """CityGML files whose envelope can contain (e, n)."""
     out = []
-    for path in sorted(glob.glob(os.path.join(RAW, "citygml", "*.gml"))):
+    for path in sorted(glob.glob(R.raw("citygml", "*.gml"))):
         with open(path, encoding="utf-8", errors="ignore") as f:
             head = f.read(4000)
         lo = re.search(r"lowerCorner[^>]*>([^<]+)<", head)
@@ -104,7 +105,7 @@ def buildings(e, n):
 def av_features(prefix, e, n, reach):
     pt = Point(e, n)
     seen = set()
-    for path in sorted(glob.glob(os.path.join(RAW, "av_zug_v4", prefix + "_*.gml"))):
+    for path in sorted(glob.glob(os.path.join(R.AV_DIR, prefix + "_*.gml"))):
         for elem in ET.parse(path).getroot().iter():
             if local(elem.tag) != prefix.upper():
                 continue
@@ -135,8 +136,10 @@ def main():
     e, n = x + ORIGIN_E, ORIGIN_N - z
     print(f"x={x} z={z}  ->  LV95 E={e:.1f} N={n:.1f}")
 
-    with open(os.path.join(RAW, "gwr_zug_v4.json"), encoding="utf-8") as f:
-        gwr = json.load(f)
+    gwr = {}
+    if os.path.exists(R.tagged("gwr")):
+        with open(R.tagged("gwr"), encoding="utf-8") as f:
+            gwr = json.load(f)
 
     print(f"\nBuildings (swissBUILDINGS3D, within {NEAR:g} m of the roof outline):")
     found = sorted(buildings(e, n), key=lambda b: (b["dist"], b["area"]))

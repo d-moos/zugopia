@@ -1,15 +1,16 @@
-"""Before/after check of the swissTLM3D road & stream heights in a v4 build.
+"""Before/after check of the swissTLM3D road & stream heights in a build of one map (region.py: --region <id>).
 
-Compares two builds (default: a backup folder of the previous build vs app/public/data/v4) against the
-cached surveyed axes in raw/tlm3d_strasse_zug_v4.json and raw/tlm3d_fliessgewaesser_zug_v4.json:
+Compares two builds (default: a backup folder of the previous build vs the map's output folder, app/public/data/v4
+for Zug) against the map's cached surveyed axes, region.tlm_file("strasse") and region.tlm_file("fliessgewaesser"):
   * road/foot bridge decks: height against the surveyed deck level, steepest grade
   * tunnel portals: distance and height against the surveyed underpass/tunnel ends
   * terrain: surveyed road points the 4 m terrain buries by > 1 m; cells changed between the builds and
     whether every change lies inside a road, stream or rail corridor
   * streams: open stream points buried > 0.25 m by the terrain; river line height against the survey
-  * spot checks: Bahnhof underpass (Gubelstrasse) and the roads under the rail viaducts SW of the station
+  * spot checks, taken from the build's manifest: the roads at every road underpass / tunnel portal and
+    under every rail bridge span (in Zug: the Bahnhof underpass, the rail viaducts SW of the station)
 
-Usage:  python data_pipeline/verify_tlm_roads_streams.py <before_dir> [after_dir]
+Usage:  python data_pipeline/verify_tlm_roads_streams.py [--region <id>] <before_dir> [after_dir]
 """
 import json
 import math
@@ -18,17 +19,25 @@ import sys
 
 import numpy as np
 
+import region as R  # the map being checked: --region, see region.py
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-RAW = os.path.join(HERE, "raw")
-LAKE = 413.72
-COLS, ROWS, STEP, X0, Z0 = 751, 1126, 4.0, -1500.0, -2000.0
+LAKE = R.lake_level()
+# Heightmap grid of the builds being compared: set by load_build() from manifest.meta (Zug: 751 x 1126 @ 4 m)
+COLS, ROWS, STEP, X0, Z0 = 0, 0, 4.0, R.MIN_X, R.MIN_Z
 
 
 def load_build(d):
+    global COLS, ROWS, STEP, X0, Z0
     with open(os.path.join(d, "world_manifest.json"), encoding="utf-8") as f:
         m = json.load(f)
+    hm, b = m["meta"]["heightmap"], m["meta"]["bounds"]
+    grid = (hm["cols"], hm["rows"], hm["step"], b["minX"], b["minZ"])
+    if COLS and grid != (COLS, ROWS, STEP, X0, Z0):
+        raise SystemExit(f"{d}: its heightmap grid {grid} differs from the other build's: not the same map")
+    COLS, ROWS, STEP, X0, Z0 = grid
     q = np.fromfile(os.path.join(d, "terrain_height_4m.bin"), dtype=np.uint16).reshape(ROWS, COLS)
-    return m, q.astype(np.float64) / 50.0 - 10.0
+    return m, q.astype(np.float64) / hm["scale"] + hm["offset"]
 
 
 def sampler(H):
@@ -42,17 +51,20 @@ def sampler(H):
 
 
 def tlm(name):
-    with open(os.path.join(RAW, f"tlm3d_{name}_zug_v4.json"), encoding="utf-8") as f:
+    path = R.tlm_file(name)
+    if not os.path.exists(path):
+        print(f"no cache {os.path.basename(path)}: no {name} axes to check against")
+        return []
+    with open(path, encoding="utf-8") as f:
         data = json.load(f)
     out = []
     for feat in data["features"]:
         for p in feat["paths"]:
-            out.append((feat["attrs"], [(e - 2682000.0, h - LAKE, -(n - 1224000.0)) for e, n, h in p]))
+            out.append((feat["attrs"], [(e - R.ORIGIN_E, h - LAKE, -(n - R.ORIGIN_N)) for e, n, h in p]))
     return out
 
 
-def in_world(x, z, pad=0.0):
-    return -1500 - pad <= x <= 1500 + pad and -2000 - pad <= z <= 2500 + pad
+in_world = R.in_world
 
 
 def dense(pts, step):
@@ -117,6 +129,8 @@ def portal_stats(m, ends):
     for p in m.get("tunnelPortals", []):
         if p["kind"] != "road":
             continue
+        if not ends:
+            continue
         best = min(ends, key=lambda e: math.hypot(e[0] - p["x"], e[2] - p["z"]))
         rows.append((math.hypot(best[0] - p["x"], best[2] - p["z"]), abs(p["y"] - best[1])))
     d = [r[0] for r in rows]
@@ -174,9 +188,13 @@ def corridor_mask(roads, streams, m):
         for x, _, z in dense(pts, 3.0):
             if in_world(x, z, 10):
                 stamp(x, z, r)
+    # width per stream name as the build drew it (manifest.riverNames / riverWidths; a surveyed river is wider)
+    drawn = {}
+    for name, w in zip(m.get("riverNames") or [], m.get("riverWidths") or []):
+        drawn[name] = max(drawn.get(name, 0.0), float(w))
     for a, pts in streams:
         name = a.get("NAME", "")
-        w = 12.0 if name.startswith("Lorze") else (3.0 if name else 1.6)
+        w = max(drawn.get(name, 0.0), 3.0 if name else 1.6)
         for x, _, z in dense(pts, 3.0):
             if in_world(x, z, 10):
                 stamp(x, z, max(1.5, w * 0.5 + 0.5) + 7.0 + 1.0)
@@ -196,12 +214,33 @@ def spot(h, roads, label, x0, z0, r):
             if math.hypot(x - x0, z - z0) <= r:
                 gaps.append(h(x, z) - y)
     g = np.array(gaps)
+    if not len(g):
+        return f"{label}: no surveyed road pts"
     return f"{label}: {len(g)} road pts, terrain - surveyed road: median {np.median(g):+.2f} m, max {g.max():+.2f} m, > 1 m: {(g > 1).sum()}"
+
+
+def spots(m):
+    """Places where the terrain must give way to a surveyed road, from the build's manifest: every road
+    underpass / tunnel portal (r 30 m) and the ground under every rail bridge span (r 60 m)."""
+    out = []
+
+    def add(what, x, z, r):
+        if all(q[0] != what or math.hypot(x - q[1], z - q[2]) > r for q in out):
+            out.append((what, x, z, r))
+
+    for p in m.get("tunnelPortals", []):
+        if p["kind"] == "road":
+            add("road portal", p["x"], p["z"], 30)
+    for t in m.get("railTracks", []):
+        if t.get("bridge") and len(t["pts"]) >= 2:
+            mid = t["pts"][len(t["pts"]) // 2]
+            add("roads under rail bridge", mid[0], mid[2], 60)
+    return out
 
 
 def main():
     before_dir = sys.argv[1]
-    after_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "app", "public", "data", "v4")
+    after_dir = sys.argv[2] if len(sys.argv) > 2 else R.OUT_DIR
     roads, streams_all = tlm("strasse"), tlm("fliessgewaesser")
     streams = [(a, p) for a, p in streams_all if a["OBJEKTART"] == "Fliessgewaesser" and a["VERLAUF"] == "Oberirdisch"]
     br_axes = Axes([p for a, p in roads if a["KUNSTBAUTE"] in ("Bruecke", "Steg")])
@@ -224,9 +263,8 @@ def main():
         s = stream_stats(m, h, streams)
         print(f"  open stream pts buried > 0.25 m: {s['buried']} of {s['open_pts']}; rivers {s['rivers']} lines / {s['river_pts']} pts, "
               f"river y - surveyed: median {s['river_minus_survey_median']:+.2f} m, p95 {s['river_minus_survey_p95']:+.2f} m")
-        print("  " + spot(h, roads, "Bahnhof underpass (Gubelstrasse) (-350,-1408) r30", -350, -1408, 30))
-        print("  " + spot(h, roads, "roads under rail viaducts SW of station (-500,-1225) r60", -500, -1225, 60))
-        print("  " + spot(h, roads, "General-Guisan-Strasse cutting (-860,-1460) r60", -860, -1460, 60))
+        for what, sx, sz, sr in spots(m):
+            print("  " + spot(h, roads, f"{what} ({sx:.0f},{sz:.0f}) r{sr}", sx, sz, sr))
 
     Hb, Ha = builds["before"][1], builds["after"][1]
     diff = Ha - Hb

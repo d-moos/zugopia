@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { resolveText } from "../../rpg/core/i18n";
 import { useRpgStore } from "../../rpg/core/store";
+import { MAP } from "../../maps";
 
 const CheckBox: React.FC<{ done: boolean }> = ({ done }) => (
   <span className={`hud-quests-box${done ? " hud-quests-is-done" : ""}`} aria-hidden="true">
@@ -127,8 +128,8 @@ export const QuestsPage: React.FC = () => {
         {quests.hidden > 0 && (
           <p className="hud-quests-more">
             {quests.hidden === 1
-              ? "1 more story is waiting somewhere in Zug."
-              : `${quests.hidden} more stories are waiting somewhere in Zug.`}
+              ? `1 more story is waiting somewhere in ${MAP.label}.`
+              : `${quests.hidden} more stories are waiting somewhere in ${MAP.label}.`}
           </p>
         )}
       </div>
