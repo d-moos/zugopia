@@ -327,6 +327,13 @@ def build_staircase_mesh(stair_buf, cheek_buf, pg: Polygon, sample_h):
 
 BRIDGE_DECK_MARGIN = 0.6  # AV outline may reach this far past the drawn deck edge (kerbs, railings)
 BRIDGE_DECK_COVER = 0.8   # share of an AV footbridge outline under a drawn deck -> the deck replaces it
+# Road & foot decks alone: the survey outline is often wider than the drawn deck (sidewalks, wing slabs),
+# and anything this far onto one is the same bridge (2026-12: real footways overlap 0 %, duplicates 44-70 %).
+ROAD_DECK_COVER = 0.4
+# Edge beams and railings are filed as their own thin outline just beside the deck: part of the same bridge.
+EDGE_BEAM_WIDTH = 1.0  # mean width (2 * area / perimeter)
+BEAM_TO_SLAB = 0.3  # a thin outline this close to a dropped deck slab is its edge beam
+EDGE_BEAM_REACH = 1.5  # beyond the deck area (which already includes BRIDGE_DECK_MARGIN)
 
 
 RAIL_DECK_HALF_W = 2.35 + 1.6  # ballast half-width drawn by transit.ts + the surveyed deck's edge beams
@@ -380,8 +387,10 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
     cnt_wall = cnt_stair = cnt_pier = cnt_bridge = cnt_bridge_dup = 0
     deck_area = bridge_deck_area(road_bridges, rail_bridges)
     rail_deck_area = bridge_deck_area(None, rail_bridges)
+    road_deck_area = bridge_deck_area(road_bridges)
     wall_outlines = []     # plan outline of every drawn wall
     passage_outlines = []  # staircases & footbridges: must stay walkable through walls
+    footbridges = []       # (outline, simplified ring, cx, cz), drawn after all tiles are read
 
     for gml_path in sorted(glob.glob(os.path.join(AV_DIR, "sosf_*.gml"))):
         tree = ET.parse(gml_path)
@@ -495,27 +504,48 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
                         simp = pg.simplify(0.4, preserve_topology=True)
                         if simp.is_empty or simp.geom_type != "Polygon":
                             continue
-                        spts = list(simp.exterior.coords)[:-1]
-                        if (deck_area is not None and pg.intersection(deck_area).area >= BRIDGE_DECK_COVER * pg.area) or (
-                                rail_deck_area is not None and pg.intersection(rail_deck_area).area >= RAIL_DECK_COVER * pg.area):
-                            cnt_bridge_dup += 1
-                            passage_outlines.append(Polygon(spts) if len(spts) >= 3 else pg)
-                        elif 3 <= len(spts) <= 32:
-                            hs = [sample_h(p[0], p[1]) for p in spts]
-                            slope_dh = max(hs) - min(hs)
-                            if slope_dh <= 1.2:
-                                deck_top = max(0.95, max(hs) + 0.48)
-                                extrude_prism(wall_sides, wall_caps, spts, deck_top - 0.48, deck_top)
-                            else:
-                                a, b, c_pl = fit_terrain_plane(spts, sample_h)
-                                top_ys = [
-                                    max(0.95, max(h + 0.28, a * p[0] + b * p[1] + c_pl + 0.48))
-                                    for p, h in zip(spts, hs)
-                                ]
-                                bot_ys = [ty - 0.48 for ty in top_ys]
-                                extrude_prism(wall_sides, wall_caps, spts, bot_ys, top_ys)
-                            cnt_bridge += 1
-                            passage_outlines.append(Polygon(spts))
+                        footbridges.append((pg, list(simp.exterior.coords)[:-1], cx, cz))
+
+    # Footbridges come last: an edge beam is judged together with the deck slab it belongs to.
+    def is_thin(pg):
+        return 2.0 * pg.area / pg.length <= EDGE_BEAM_WIDTH
+
+    def drawn_elsewhere(pg):
+        if road_deck_area is not None and is_thin(pg) and pg.distance(road_deck_area) <= EDGE_BEAM_REACH:
+            return True
+        return any(
+            area is not None and pg.intersection(area).area >= cover * pg.area
+            for area, cover in ((deck_area, BRIDGE_DECK_COVER), (rail_deck_area, RAIL_DECK_COVER),
+                                (road_deck_area, ROAD_DECK_COVER))
+        )
+
+    covered = [drawn_elsewhere(f[0]) for f in footbridges]
+    dropped_decks = unary_union([f[0] for f, c in zip(footbridges, covered) if c and not is_thin(f[0])])
+
+    for (pg, spts, cx, cz), is_covered in zip(footbridges, covered):
+        if is_covered or (is_thin(pg) and not dropped_decks.is_empty and pg.distance(dropped_decks) <= BEAM_TO_SLAB):
+            cnt_bridge_dup += 1
+            passage_outlines.append(Polygon(spts) if len(spts) >= 3 else pg)
+        elif 3 <= len(spts) <= 32:
+            # Kept although it touches a deck: listed so a new map area shows misses of the rules above.
+            if road_deck_area is not None and pg.distance(road_deck_area) <= EDGE_BEAM_REACH:
+                print(f"[av_sosf] footbridge slab kept beside a drawn deck at x={cx:.0f} z={cz:.0f} "
+                      f"({pg.area:.0f} m2, {pg.intersection(road_deck_area).area / pg.area:.0%} on deck)")
+            hs = [sample_h(p[0], p[1]) for p in spts]
+            slope_dh = max(hs) - min(hs)
+            if slope_dh <= 1.2:
+                deck_top = max(0.95, max(hs) + 0.48)
+                extrude_prism(wall_sides, wall_caps, spts, deck_top - 0.48, deck_top)
+            else:
+                a, b, c_pl = fit_terrain_plane(spts, sample_h)
+                top_ys = [
+                    max(0.95, max(h + 0.28, a * p[0] + b * p[1] + c_pl + 0.48))
+                    for p, h in zip(spts, hs)
+                ]
+                bot_ys = [ty - 0.48 for ty in top_ys]
+                extrude_prism(wall_sides, wall_caps, spts, bot_ys, top_ys)
+            cnt_bridge += 1
+            passage_outlines.append(Polygon(spts))
 
     if wall_colliders is not None:
         passages = unary_union([p.buffer(0.6) for p in passage_outlines if p.is_valid]) if passage_outlines else None

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { GlobalTerrainSampler, TransitStop, WorldManifest } from "./types";
+import { buildRoadBridges, RailGirders } from "./bridges";
 
 export interface TransitSystem {
   group: THREE.Group;
@@ -73,22 +74,7 @@ export function buildTransitSystem(
   const railNorm: number[] = [];
   const sleeperTransforms: { x: number; y: number; z: number; yaw: number; pitch: number }[] = [];
   const pierTransforms: { x: number; y: number; z: number; yaw: number }[] = [];
-  const deckPos: number[] = [];
-  const deckNorm: number[] = [];
-
-  /** Vertical concrete fascia hanging below a bridge deck edge. */
-  const pushFascia = (
-    x0: number, y0: number, z0: number,
-    x1: number, y1: number, z1: number,
-    nx: number, nz: number,
-    depth: number
-  ) => {
-    deckPos.push(
-      x0, y0, z0, x1, y1, z1, x0, y0 - depth, z0,
-      x1, y1, z1, x1, y1 - depth, z1, x0, y0 - depth, z0
-    );
-    for (let k = 0; k < 6; k++) deckNorm.push(nx, 0, nz);
-  };
+  const girders = new RailGirders(manifest);
 
   const pushRibbon = (
     positions: number[],
@@ -213,23 +199,7 @@ export function buildTransitSystem(
       }
 
       if (track.bridge) {
-        // Side steel bridge girders along elevated rail viaducts!
-        for (const gSide of [-ballastHalfW - 0.18, ballastHalfW + 0.18]) {
-          const gx0 = x0 + nx * gSide;
-          const gz0 = z0 + nz * gSide;
-          const gx1 = x1 + nx * gSide;
-          const gz1 = z1 + nz * gSide;
-          pushRibbon(railPos, railNorm, gx0, y0 + 0.65, gz0, gx1, y1 + 0.65, gz1, nx, nz, 0.16);
-        }
-        // Deck edges: a 1.1 m concrete fascia on both sides so the span reads as a slab, not a sheet.
-        for (const fSide of [-1, 1]) {
-          const fo = fSide * ballastHalfW;
-          pushFascia(
-            x0 + nx * fo, y0, z0 + nz * fo,
-            x1 + nx * fo, y1, z1 + nz * fo,
-            nx * fSide, nz * fSide, 1.1
-          );
-        }
+        girders.segment(track, x0, y0, z0, x1, y1, z1, ballastHalfW);
         while (pierCount > 0 && nextPierAt <= bridgeAcc + segLen && nextPierAt < bridgeLen - 1) {
           const t = (nextPierAt - bridgeAcc) / segLen;
           pierTransforms.push({ x: x0 + dx * t, y: y0 + (y1 - y0) * t, z: z0 + dz * t, yaw });
@@ -264,17 +234,6 @@ export function buildTransitSystem(
     );
   }
 
-  if (deckPos.length > 0) {
-    const dGeo = new THREE.BufferGeometry();
-    dGeo.setAttribute("position", new THREE.Float32BufferAttribute(deckPos, 3));
-    dGeo.setAttribute("normal", new THREE.Float32BufferAttribute(deckNorm, 3));
-    const dMesh = new THREE.Mesh(
-      dGeo,
-      new THREE.MeshStandardMaterial({ color: "#bdb6aa", roughness: 0.78, side: THREE.DoubleSide })
-    );
-    dMesh.receiveShadow = true;
-    group.add(dMesh);
-  }
 
   const dummy = new THREE.Object3D();
   if (sleeperTransforms.length > 0) {
@@ -292,9 +251,12 @@ export function buildTransitSystem(
     group.add(sInst);
   }
 
+  const girderMesh = girders.mesh();
+  if (girderMesh) group.add(girderMesh);
+
   if (pierTransforms.length > 0) {
     const pGeo = new THREE.BoxGeometry(3.2, 7.5, 1.6);
-    pGeo.translate(0, -3.75, 0);
+    pGeo.translate(0, -4.6, 0);
     const pMat = new THREE.MeshStandardMaterial({ color: "#bdb6aa", roughness: 0.78 });
     const pInst = new THREE.InstancedMesh(pGeo, pMat, pierTransforms.length);
     pierTransforms.forEach((p, i) => {
@@ -613,12 +575,11 @@ export function buildTransitSystem(
     }
   }
 
-  // 2g. 3D Arched Road & Footway Bridges (stone/asphalt deck + raised stone/timber parapets + piers!)
-  const bridgeDeckPos: number[] = [];
-  const bridgeDeckNorm: number[] = [];
-  const bridgeParapetPos: number[] = [];
-  const bridgeParapetNorm: number[] = [];
-  const bridgePierPts: { x: number; y: number; z: number; w: number; h: number; yaw: number }[] = [];
+  // 2g. Road & foot bridges
+  group.add(buildRoadBridges({ manifest, sampler }));
+
+  const wallPos: number[] = [];
+  const wallNorm: number[] = [];
 
   // Vertical double-sided wall strip between yLo and yHi (stream bank works).
   const pushWall = (
@@ -634,100 +595,28 @@ export function buildTransitSystem(
     for (let k = 0; k < 6; k++) normals.push(nx, 0, nz);
   };
 
-  for (const br of manifest.roadBridges || []) {
-    const pts = br.pts;
-    if (pts.length < 2) continue;
-    // Surveyed (swissTLM3D) bridges carry their carriageway width; deck adds a narrow kerb each side.
-    const halfW = br.w ? br.w * 0.5 + 0.4 : br.kind === "foot" ? 1.65 : 3.4;
-    let sincePier = 0;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [x0, y0, z0] = pts[i];
-      const [x1, y1, z1] = pts[i + 1];
-      const dx = x1 - x0;
-      const dz = z1 - z0;
-      const len = Math.hypot(dx, dz);
-      if (len < 0.4) continue;
-      const nx = -dz / len;
-      const nz = dx / len;
-      pushRibbon(bridgeDeckPos, bridgeDeckNorm, x0, y0, z0, x1, y1, z1, nx, nz, halfW);
-      for (const side of [-halfW - 0.16, halfW + 0.16]) {
-        pushRibbon(
-          bridgeParapetPos,
-          bridgeParapetNorm,
-          x0 + nx * side,
-          y0 + 0.55,
-          z0 + nz * side,
-          x1 + nx * side,
-          y1 + 0.55,
-          z1 + nz * side,
-          nx,
-          nz,
-          0.2
-        );
-      }
-      // Piers only where the deck clears the ground by > 1.5 m, at most every ~12 m, reaching the ground.
-      sincePier += len;
-      if (i > 0 && sincePier >= 12) {
-        const clear = y0 - sampler.sample(x0, z0);
-        if (clear > 1.5) {
-          bridgePierPts.push({ x: x0, y: y0, z: z0, w: halfW * 1.35, h: clear + 0.6, yaw: Math.atan2(-nz, nx) });
-          sincePier = 0;
-        }
-      }
-    }
-  }
-
   // swissTLM3D stream bank works (Gewaesserverbauung): low stone walls, drawn with the parapets.
   for (const wall of manifest.streamBankWalls || []) {
     for (let i = 0; i < wall.length - 1; i++) {
       const [x0, y0, z0] = wall[i];
       const [x1, y1, z1] = wall[i + 1];
       if (Math.hypot(x1 - x0, z1 - z0) < 0.3) continue;
-      pushWall(bridgeParapetPos, bridgeParapetNorm, x0, z0, x1, z1, y0 - 1.4, y0 + 0.5, y1 - 1.4, y1 + 0.5);
+      pushWall(wallPos, wallNorm, x0, z0, x1, z1, y0 - 1.4, y0 + 0.5, y1 - 1.4, y1 + 0.5);
     }
   }
 
-  if (bridgeDeckPos.length > 0 || bridgeParapetPos.length > 0) {
-    const bdGeo = new THREE.BufferGeometry();
-    bdGeo.setAttribute("position", new THREE.Float32BufferAttribute(bridgeDeckPos, 3));
-    bdGeo.setAttribute("normal", new THREE.Float32BufferAttribute(bridgeDeckNorm, 3));
-    const bdMesh = new THREE.Mesh(
-      bdGeo,
-      new THREE.MeshStandardMaterial({ color: "#787e87", roughness: 0.82, side: THREE.DoubleSide })
-    );
-    bdMesh.castShadow = true;
-    bdMesh.receiveShadow = true;
-    group.add(bdMesh);
-
-    const bpGeo = new THREE.BufferGeometry();
-    bpGeo.setAttribute("position", new THREE.Float32BufferAttribute(bridgeParapetPos, 3));
-    bpGeo.setAttribute("normal", new THREE.Float32BufferAttribute(bridgeParapetNorm, 3));
-    const bpMesh = new THREE.Mesh(
-      bpGeo,
+  if (wallPos.length > 0) {
+    const wGeo = new THREE.BufferGeometry();
+    wGeo.setAttribute("position", new THREE.Float32BufferAttribute(wallPos, 3));
+    wGeo.setAttribute("normal", new THREE.Float32BufferAttribute(wallNorm, 3));
+    wGeo.computeBoundingSphere();
+    const walls = new THREE.Mesh(
+      wGeo,
       new THREE.MeshStandardMaterial({ color: "#d5cec0", roughness: 0.72, side: THREE.DoubleSide })
     );
-    bpMesh.castShadow = true;
-    group.add(bpMesh);
-  }
-
-  if (bridgePierPts.length > 0) {
-    const rpGeo = new THREE.BoxGeometry(1.0, 5.5, 1.2);
-    rpGeo.translate(0, -2.75, 0);
-    const rpInst = new THREE.InstancedMesh(
-      rpGeo,
-      new THREE.MeshStandardMaterial({ color: "#c4bdb0", roughness: 0.76 }),
-      bridgePierPts.length
-    );
-    bridgePierPts.forEach((p, i) => {
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, p.yaw, 0);
-      dummy.scale.set(p.w, p.h / 5.5, 1);
-      dummy.updateMatrix();
-      rpInst.setMatrixAt(i, dummy.matrix);
-    });
-    rpInst.instanceMatrix.needsUpdate = true;
-    rpInst.computeBoundingSphere();
-    group.add(rpInst);
+    walls.name = "stream-bank-wall";
+    walls.castShadow = true;
+    group.add(walls);
   }
 
   // 2h. Sculpted Swiss Stone Horseshoe Tunnel Portals (where rails & roads enter mountain/underpass tunnels!)

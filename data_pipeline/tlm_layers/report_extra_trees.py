@@ -33,7 +33,7 @@ def load_chunk_trees():
         off = 84 + 4 * (sum(hd[0:15]) + 5 * hd[15] + 4 * hd[16])
         n = hd[17]
         t = np.frombuffer(raw, dtype="<f4", count=n * 5, offset=off).reshape(-1, 5)
-        assert set(np.unique(t[:, 4]).tolist()) <= {0.0, 1.0, 2.0}, path
+        assert set(np.unique(t[:, 4]).tolist()) <= set(map(float, et.RENDER_H_PER_S)), path
         out[(cx, cz)] = [tuple(map(float, r)) for r in t]
     return out
 
@@ -79,7 +79,7 @@ def baumkataster_report(sampler, sample_h):
         except (TypeError, ValueError):
             crown = 6.0
         crown = max(3.5, min(crown, 12.5))
-        flag = 1 if "Nadel" in str(pr.get("typ") or "") else 0
+        flag = et.species_code(pr.get("typ"), pr.get("pflanzennamebotanisch"))
         rows.append((et.rendered_height(crown, flag), sampler.height_at(x, z, 3.0), flag, crown))
     a = np.array(rows)
     rh, mh = a[:, 0], a[:, 1]
@@ -91,9 +91,10 @@ def baumkataster_report(sampler, sample_h):
     print(f"  rendered  height m: median {np.median(rh[seen]):.1f}, p10 {np.percentile(rh[seen], 10):.1f}, p90 {np.percentile(rh[seen], 90):.1f}")
     print(f"  rendered / measured: median {np.median(ratio):.2f}, p10 {np.percentile(ratio, 10):.2f}, p90 {np.percentile(ratio, 90):.2f}")
     print(f"  mean abs error {np.mean(np.abs(rh[seen] - mh[seen])):.1f} m; drawn smaller than measured: {(rh[seen] < mh[seen]).mean() * 100:.0f} %")
-    cap_b = et.RENDER_H_PER_S[0] * et.S_MAX
-    print(f"  measured taller than the renderer's max ({cap_b:.1f} m broadleaf / {et.RENDER_H_PER_S[1] * et.S_MAX:.1f} m conifer): "
-          f"{int(((mh > cap_b) & (a[:, 2] == 0)).sum() + ((mh > et.RENDER_H_PER_S[1] * et.S_MAX) & (a[:, 2] == 1)).sum())}")
+    cap_b = et.BROAD_H_PER_S * et.S_MAX
+    conifer = np.isin(a[:, 2], list(et.CONIFER_CODES))
+    print(f"  measured taller than the renderer's max ({cap_b:.1f} m broadleaf / {et.CONIFER_H_PER_S * et.S_MAX:.1f} m conifer): "
+          f"{int(((mh > cap_b) & ~conifer).sum() + ((mh > et.CONIFER_H_PER_S * et.S_MAX) & conifer).sum())}")
 
 
 def main():
@@ -122,7 +123,7 @@ def main():
             print(f"  {area:10s} " + " ".join(f"{by[area][r]:10d}" for r in ("new", "duplicate", "forest", "felled", "wall", "building", "road/rail", "water/lake", "spawn", "cap")))
         flags = Counter(t[4] for v in extra.values() for t in v)
         hs = np.concatenate([np.array(v) for v in st["heights"].values()]) if st["heights"] else np.zeros(0)
-        print(f"  kinds: broadleaf {flags[0.0]}, conifer {flags[1.0]}, blossom {flags[2.0]}")
+        print("  tree codes: " + ", ".join(f"{int(c)}: {n}" for c, n in sorted(flags.items())))
         if len(hs):
             print(f"  measured height m: median {np.median(hs):.1f}, p10 {np.percentile(hs, 10):.1f}, p90 {np.percentile(hs, 90):.1f}; "
                   f"capped by the renderer's s<=1.8: {int(sum(1 for v in extra.values() for t in v if t[3] >= 5.5 * et.S_MAX - 0.01))}")

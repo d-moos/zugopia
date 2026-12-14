@@ -14,9 +14,16 @@ Build use (one call, after every other addition to trees_by_chunk and before par
     from tlm_layers.extra_trees import add_extra_trees
     add_extra_trees(trees_by_chunk, sample_h)
 
-Tree tuple, as in collect_trees(): (x, y, z, crown, flag) in local metres;
-flag 0 = broadleaf, 1 = conifer, 2 = blossom (pink broadleaf). The renderer
-(chunkManager.ts) scales a tree by s = clamp(crown / 5.5, 0.75, 1.8).
+Tree tuple, as in collect_trees(): (x, y, z, crown, code) in local metres. The renderer
+(app/src/v3/foliage.ts) scales a tree by about s = clamp(crown / 5.5, 0.75, 1.8) and picks its
+shape and shade from the code, the ground height and the position.
+
+TREE CODES
+    0 broadleaf, species unknown     1 conifer, species unknown     2 blossom (cherry, magnolia ...)
+    3 wide crown (plane, oak, chestnut)   4 oval (lime, hornbeam)   5 maple / ash / alder
+    6 birch / aspen    7 willow / weeping    8 columnar    9 orchard fruit    10 purple leaf
+    11 spruce   12 fir / cedar   13 pine   14 larch / swamp cypress   15 yew / cypress
+    16 forest broadleaf    17 forest conifer
 """
 import glob
 import hashlib
@@ -54,11 +61,66 @@ CLEAR_RADIUS = 6.0
 LC_OTHER, LC_BUILDING, LC_ROAD, LC_WATER, LC_FOREST, LC_MEADOW, LC_GARDEN = 0, 1, 2, 3, 4, 5, 6
 LC_NAMES = ["other", "building", "road/rail", "water", "forest", "meadow", "garden"]
 
-# Rendered height per unit scale s (foliage.ts geometry x chunkManager.ts instance scale):
-#   broadleaf top lobe 2.2 + 1.88 + 0.88 * 1.1 bump = 5.05 m, y-scale 1.06 s -> 5.35 s
-#   conifer top tier   5.55 + 1.95 / 2           = 6.53 m, y-scale 1.12 s -> 7.31 s
-RENDER_H_PER_S = {0: 5.35, 1: 7.31, 2: 5.35}
-S_MIN, S_MAX = 0.75, 1.8  # renderer clamp in chunkManager.ts
+CONIFER_CODES = {1, 11, 12, 13, 14, 15, 17}
+
+# Rendered height per unit scale s (BROAD_HEIGHT / CONIFER_HEIGHT in foliage.ts)
+BROAD_H_PER_S, CONIFER_H_PER_S = 5.35, 7.31
+RENDER_H_PER_S = {c: (CONIFER_H_PER_S if c in CONIFER_CODES else BROAD_H_PER_S) for c in range(18)}
+S_MIN, S_MAX = 0.75, 1.8  # renderer clamp in foliage.ts
+
+# Botanical genus (first word of the Baumkataster name) -> code
+GENUS_CODES = {
+    3: "Platanus Platanus-Hybr. Quercus Aesculus Juglans Fagus Castanea Ulmus Robinia Gleditsia Ailanthus "
+       "Paulownia Catalpa Zelkova Celtis Sophora Pterocarya Gymnocladus",
+    4: "Tilia Carpinus Corylus Liquidambar Liriodendron Sorbus Cercidiphyllum Parrotia Gingko Ginkgo",
+    5: "Acer Fraxinus Alnus",
+    6: "Betula",
+    7: "Salix",
+    2: "Prunus Amelanchier Magnolia Cornus Crataegus",
+    9: "Malus Malus-Hybriden Pyrus Cydonia Mespilus Eriolobus Apfel Birne",
+    11: "Picea Tsuga",
+    12: "Abies Pseudotsuga Cedrus Sequoiadendron",
+    13: "Pinus",
+    14: "Larix Taxodium Metasequoia",
+    15: "Taxus Thuja Chamaecyparis Cupressus Juniperus",
+}
+_CODE_OF_GENUS = {g: code for code, names in GENUS_CODES.items() for g in names.split()}
+
+
+def species_code(typ, botanical):
+    """Code for a Baumkataster record; typ is Laubbaum / Nadelbaum / Obstbaum / unknown."""
+    name = (botanical or "").strip()
+    low = name.lower()
+    genus = name.split()[0] if name else ""
+    conifer = "Nadel" in (typ or "")
+    code = _CODE_OF_GENUS.get(genus)
+    if "purpur" in low or "cerasifera nigra" in low:
+        return 10
+    if any(w in low for w in ("fastig", "column", "populus nigra italica")):
+        return 15 if conifer or code == 15 else 8
+    if "tristis" in low or ("pendula" in low and genus not in ("Betula", "Prunus")):
+        return 7
+    if low.startswith("populus tremula"):
+        return 6
+    if low.startswith("prunus domestica"):
+        return 9
+    if code is not None:
+        return code
+    if genus.startswith("Populus"):
+        return 4
+    if conifer:
+        return 1
+    return 9 if "Obst" in (typ or "") else 0
+
+
+def forest_code(x, y, z):
+    """16 broadleaf / 17 conifer for a tree standing in a wood: the conifer share rises with
+    height (mixed beech woods near the lake, mostly spruce and fir up the Zugerberg) and comes
+    in ~80 m patches."""
+    share = 0.3 + 0.5 * max(0.0, min(1.0, y / 350.0))
+    patch = _hash01(math.floor(x / 80.0), math.floor(z / 80.0), "stand")
+    share = max(0.05, min(0.95, share + 0.6 * (patch - 0.5)))
+    return 17.0 if _hash01(x, z, "forest") < share else 16.0
 
 MIN_CANOPY_M = 2.5  # below this the 2024 surface model shows no tree: felled since the TLM survey
 
@@ -107,8 +169,8 @@ def rendered_height(crown, flag):
 
 def crown_for_height(height_m, flag, s_max=S_MAX):
     """Crown value that makes the renderer draw a tree `height_m` tall (clamped to its scale range).
-    Pass a larger s_max once chunkManager.ts allows bigger trees; the same helper can resize the
-    Baumkataster trees in collect_trees()."""
+    Pass a larger s_max once foliage.ts allows bigger trees; collect_trees() also uses this for
+    Baumkataster trees without a surveyed crown diameter."""
     s = max(S_MIN, min(s_max, height_m / RENDER_H_PER_S[int(flag)]))
     return round(5.5 * s, 2)
 
@@ -282,17 +344,19 @@ def _hash01(x, z, salt=""):
 
 
 def tree_kind(x, y, z, lc):
-    """flag 0 broadleaf / 1 conifer / 2 blossom. OBJEKTART is always 'Einzelbaum', so the kind follows
-    the elevation rules of collect_trees(): above y 105 m (519 m a.s.l., the Wytweide line) spruce;
-    75-105 m mixed at the forest ratio (74 % conifer); below, broadleaf, with Hochstamm cherry and
-    apple trees on meadows (Zug cherry orchards) and some ornamental conifers in gardens."""
+    """Tree code (see TREE CODES). OBJEKTART is always 'Einzelbaum', so the kind follows place and
+    height: woods get the forest mix; above y 105 m (519 m a.s.l., the Wytweide line) conifers;
+    75-105 m mostly conifers; below, broadleaf, with Hochstamm cherry and apple trees on meadows
+    (Zug cherry orchards) and some ornamental conifers in gardens."""
     r = _hash01(x, z, "kind")
+    if lc == LC_FOREST:
+        return forest_code(x, y, z)
     if y > 105.0:
         return 1.0
     if y > 75.0:
         return 1.0 if r < 0.74 else 0.0
     if lc == LC_MEADOW:
-        return 2.0 if r < 0.35 else 0.0
+        return 2.0 if r < 0.12 else (9.0 if r < 0.45 else 0.0)
     if lc == LC_GARDEN:
         return 1.0 if r < 0.15 else 0.0
     return 1.0 if r < 0.08 else 0.0
@@ -440,6 +504,6 @@ def add_extra_trees(trees_by_chunk, sample_h, **kw):
     extra = load_extra_trees(trees_by_chunk, sample_h, stats=st, **kw)
     for ck, lst in extra.items():
         trees_by_chunk.setdefault(ck, []).extend(lst)
-    con = sum(1 for v in extra.values() for t in v if t[4] == 1.0)
+    con = sum(1 for v in extra.values() for t in v if int(t[4]) in CONIFER_CODES)
     print(f"[trees] swissTLM3D single trees: +{st['kept']} ({con} conifer), dropped {st['drops']}")
     return st["kept"]

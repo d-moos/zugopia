@@ -1751,6 +1751,12 @@ def collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, r
         return int(sub.max()) == 0
 
     # 1. All real Baumkataster Stadt Zug trees!
+    # The 5th value of a tree is its species / habitat code (TREE CODES in tlm_layers/extra_trees.py)
+    from tlm_layers.extra_trees import CanopySampler, crown_for_height, forest_code, species_code
+    try:
+        canopy = CanopySampler()
+    except FileNotFoundError:
+        canopy = None  # no canopy model / TLM tree cache: unsurveyed crowns stay medium-sized
     with open(os.path.join(RAW_DIR, "baumkataster_zug.geojson"), encoding="utf-8") as f:
         bj = json.load(f)
     baum_cnt = 0
@@ -1768,19 +1774,16 @@ def collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, r
         if ly < 0.45:
             continue
         props = feat.get("properties", {})
-        typ = str(props.get("typ") or "Laubbaum")
-        sp = str(props.get("pflanzennamedeutsch") or "").lower()
+        flag = float(species_code(props.get("typ"), props.get("pflanzennamebotanisch")))
         try:
-            crown = float(props.get("kronendurchmesser") or 6.0)
+            crown = float(props.get("kronendurchmesser") or 0.0)
         except (TypeError, ValueError):
-            crown = 6.0
+            crown = 0.0
+        if crown <= 0.0:
+            # no surveyed crown: size by the height in the canopy model, else a medium tree
+            h = canopy.height_at(lx, lz, 3.0) if canopy else 0.0
+            crown = crown_for_height(h, flag) if h >= 2.5 else 6.0
         crown = max(3.5, min(crown, 12.5))
-        if "Nadel" in typ:
-            flag = 1.0
-        elif "kirsch" in sp or "prunus" in sp or "apfel" in sp or (baum_cnt % 18 == 0):
-            flag = 2.0
-        else:
-            flag = 0.0
         trees_by_chunk[ck].append((lx, ly, lz, crown, flag))
         occupied_cells.add((int(lx // 7), int(lz // 7)))
         baum_cnt += 1
@@ -1809,8 +1812,10 @@ def collect_trees(sample_h, forest_polys, av_forest_polys, blocked_grid, cols, r
                     if ck is not None and is_clear_of_roads_and_plazas(tx, tz, 1) and pg.contains(Point(tx, tz)):
                         ty = sample_h(tx, tz)
                         if ty > 0.7:
-                            is_con = 1.0 if (ty > 75.0 or rng.random() < 0.74) else 0.0
-                            trees_by_chunk[ck].append((tx, ty, tz, float(rng.uniform(5.8, 10.6)), is_con))
+                            if ty <= 75.0:
+                                rng.random()  # keeps the placement sequence of the trees that follow
+                            code = forest_code(tx, ty, tz)
+                            trees_by_chunk[ck].append((tx, ty, tz, float(rng.uniform(5.8, 10.6)), code))
                             occupied_cells.add(cell7)
                             forest_cnt += 1
                 gz += g_step
@@ -2176,9 +2181,46 @@ def emit_posts(ch, outline, roof_y_at, sample_h, av):
     return n_posts
 
 
-def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=(), no_post_lines=()):
+# Window records per building / per wall face, and the two ground-floor styles (0-2 are window styles)
+MAX_WINDOWS = 180
+MAX_COLUMNS = 14
+WIN_SHOP = 3
+WIN_ENTRANCE = 4
+
+
+def level_share(rings, min_ny=0.975):
+    """Plan-area share of roof rings that are (nearly) level, i.e. flatter than ~13 degrees."""
+    level = total = 0.0
+    for ring in rings:
+        nx = ny = nz = 0.0
+        for i in range(len(ring)):
+            x1, y1, z1 = ring[i]
+            x2, y2, z2 = ring[(i + 1) % len(ring)]
+            nx += (y1 - y2) * (z1 + z2)
+            ny += (z1 - z2) * (x1 + x2)
+            nz += (x1 - x2) * (y1 + y2)
+        length = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if length < 1e-6:
+            continue
+        area = abs(nz)  # input is (E, N, height): the z component is the plan area
+        total += area
+        if abs(nz) / length >= min_ny:
+            level += area
+    return level / total if total > 0 else 0.0
+
+
+def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=(), no_post_lines=(), street_lines=()):
     img_sampler = SwissImageSampler()
     av_roofs = AvRoofContext(no_post_lines)
+    streets = SegmentGrid()
+    for line in street_lines:
+        streets.add_line(line)
+
+    def faces_street(mx, mz, nx, nz):
+        """Is there a street within about 12 m in front of a wall (midpoint, outward normal)?"""
+        hit = streets.nearest(mx + nx * 5.0, mz + nz * 5.0, 7.0)
+        return hit is not None and (hit[1] - mx) * nx + (hit[2] - mz) * nz > 1.0
+
     roof_stats = {"lids": 0, "lid_m2": 0.0, "lids_flush": 0, "shelters": 0, "open_roofs": 0, "posts": 0, "parts": 0, "sites": 0, "ug_high_m2": 0.0, "ug_small_m2": 0.0, "open_low": 0, "open_noposts": 0}
     gwr_by_egid, gwr_spatial = load_gwr_lookup()
     gwr_matched = 0
@@ -2416,7 +2458,8 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
             total_exported += 1
 
             roof_rgb = img_sampler.sample_rgb(cx_e, cx_n)
-            is_flat = roof_rise < 1.05
+            # Stepped flat roofs rise more than a metre yet are not pitched: go by the level area too
+            is_flat = roof_rise < 1.05 or level_share(roof_rings) > 0.75
             in_altstadt = (-510 <= lx <= -220 and -620 <= lz <= -280)
             bldg_base_y = min_elev - lake_level
 
@@ -2520,11 +2563,16 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
             rb.extend(extra_tris)
             for ring in draw_rings:
                 lpts = [to_l3(p) for p in ring]
+                # Level parts of a tiled or metal roof (annexes, terraces) are gravel, not tiles
+                target = ch["roofs"][3] if roof_mat not in (3, 4) and level_share([ring]) == 1.0 else rb
                 for a, b, c in triangulate_3d_ring(lpts):
-                    rb.extend([a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]])
+                    target.extend([a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]])
 
             wb = ch["walls"][wall_mat]
             plinth = ch["plinth"]
+            # GWR: flats with a secondary use (kat 1030), shops (1230) and hotels (1211) get shop fronts
+            # on the walls that face a street
+            has_shops = not is_site and not is_sacral and (gwr_kat == 1030 or gwr_klas in (1211, 1230))
             placed_door = False
             win_used = 0
 
@@ -2563,7 +2611,7 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                     ])
 
                 # Never place apartment windows or doors on medieval defensive castle/city walls ('Mauer gross')!
-                if not is_castle_wall and not is_site and win_used < 20 and edge_len >= 4.2 and w_h >= 3.2:
+                if not is_castle_wall and not is_site and win_used < MAX_WINDOWS and edge_len >= 4.2 and w_h >= 3.2:
                     dx = (p_end[0] - p_start[0]) / edge_len
                     dz = (p_end[2] - p_start[2]) / edge_len
                     nx, nz = dz, -dx
@@ -2576,8 +2624,9 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                     # Project wall polygon vertices into 2D (u along wall, y vertical) for 100% gable-safe window clipping!
                     proj_uy = [((p[0] - p_start[0]) * dx + (p[2] - p_start[2]) * dz, p[1]) for p in lpts]
 
-                    spacing = 4.2 if win_style == 2 else 3.3
-                    cols = min(4, max(1, int((edge_len - 1.5) / spacing)))
+                    shop_wall = has_shops and faces_street(mid_x, mid_z, nx, nz)
+                    spacing = 3.4 if (win_style == 2 or shop_wall) else 3.1
+                    cols = min(MAX_COLUMNS, max(1, int((edge_len - 1.5) / spacing)))
                     local_gnd = sample_h(mid_x + nx * 0.5, mid_z + nz * 0.5)
                     base_floor_y = max(w_min_y, local_gnd)
 
@@ -2592,7 +2641,7 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                     base_wy = base_floor_y + min(1.85, floor_h * 0.58)
 
                     for ci in range(cols):
-                        if win_used >= 20:
+                        if win_used >= MAX_WINDOWS:
                             break
                         t = (ci + 1) / (cols + 1)
                         u_col = t * edge_len
@@ -2622,9 +2671,20 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                             # Gable-safe ceiling check: window top (+0.95m) & bottom (-0.85m) must stay strictly inside polygon!
                             if wy + 0.95 > col_top_y or wy - 0.85 < col_bot_y:
                                 continue
-                            if fl == 0 and not placed_door and ci == cols // 2 and win_style != 2 and col_bot_y <= max(bldg_base_y, local_gnd) + 1.8:
+                            ground_floor = fl == 0 and col_bot_y <= max(bldg_base_y, local_gnd) + 1.8
+                            floor_y = max(col_bot_y, local_gnd)
+                            if ground_floor and not placed_door and ci == cols // 2:
                                 placed_door = True
-                                ch["doors"].extend([wx, max(col_bot_y, local_gnd) + 1.15, wz, yaw])
+                                if win_style == 2 or has_shops:
+                                    ch["windows"].extend([wx, floor_y + 1.25, wz, yaw, float(WIN_ENTRANCE)])
+                                    win_used += 1
+                                else:
+                                    ch["doors"].extend([wx, floor_y + 1.15, wz, yaw])
+                                continue
+                            # A shop front needs a level pavement and head room under the first floor
+                            if ground_floor and shop_wall and floor_y + 2.7 <= col_top_y and abs(local_gnd - sample_h(wx, wz)) < 0.45:
+                                ch["windows"].extend([wx, floor_y + 1.45, wz, yaw, float(WIN_SHOP)])
+                                win_used += 1
                                 continue
                             ch["windows"].extend([wx, wy, wz, yaw, float(win_style)])
                             win_used += 1
@@ -3110,7 +3170,9 @@ def main():
     build_av_structures(sample_h, wall_colliders, road_bridges=road_bridges_3d,
                         rail_bridges=[t["pts"] for t in render_tracks if t["bridge"]])
     active_chunks, zytturm_info, burg_info, st_oswald_info, station_canopies = parse_citygml_chunks(
-        lake_level, sample_h, trees_by_chunk, wall_colliders, no_post_lines=[tr["pts"] for tr in carved_tracks])
+        lake_level, sample_h, trees_by_chunk, wall_colliders, no_post_lines=[tr["pts"] for tr in carved_tracks],
+        street_lines=([r["pts"] for r in tlm_roads if r["level"] == "surface" and not r["foot"] and r["w"] >= 4.0]
+                      if tlm_roads else [pts for cls, pts in road_lines if cls not in ("path", "track")]))
 
     # 5. Extract road/rail-aligned BAV transit stops, Wanderwege signposts/fences & real Zug Stadtmobiliar + 3D AV Einzelobjekte!
     transit_stops, props = extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_lines, av_crosswalk_pts)

@@ -213,6 +213,7 @@ async function init() {
   let camYaw = -0.62;
   let camDistance = 82;
   let dialogZoom = 0;
+  let camLift = 0; // extra camera height that keeps it above hills
   let targetDistance = 82;
   const camLookAt = player.position.clone();
   const occlusionTarget = new THREE.Vector3();
@@ -573,11 +574,17 @@ async function init() {
     const viewDistance = camDistance * (1 - 0.26 * dialogZoom);
     const horiz = Math.cos(camPitch) * viewDistance;
     const vert = Math.sin(camPitch) * viewDistance;
-    camera.position.set(
-      camLookAt.x + Math.sin(camYaw) * horiz,
-      camLookAt.y + vert,
-      camLookAt.z + Math.cos(camYaw) * horiz
-    );
+    const camDx = Math.sin(camYaw) * horiz;
+    const camDz = Math.cos(camYaw) * horiz;
+    // Never inside a hill: lift the camera until its sight line clears the ground behind the player
+    let needY = vert;
+    for (let t = 0.2; t <= 1.001; t += 0.1) {
+      const ground = sampler.sample(camLookAt.x + camDx * t, camLookAt.z + camDz * t);
+      needY = Math.max(needY, (ground + 1.5 - camLookAt.y) / t);
+    }
+    const lift = Math.min(needY - vert, viewDistance);
+    camLift += (lift - camLift) * Math.min(1, dt * (lift > camLift ? 8 : 2.5));
+    camera.position.set(camLookAt.x + camDx, camLookAt.y + vert + camLift, camLookAt.z + camDz);
     camera.lookAt(camLookAt);
     pinMarker.update(camera);
 

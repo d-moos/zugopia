@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { GlobalTerrainSampler, WorldManifest } from "./types";
 import { applyOcclusionCutoutToObject } from "./occlusionCutout";
+import { buildStreams } from "./streams";
 import { createClockFaceTexture, createPlasterTexture, createZytturmRoofTexture } from "../textures";
 
 /**
@@ -462,6 +463,46 @@ function buildLandmarkAccents(
   return lg;
 }
 
+/** How far (m) the coarse backdrop has to stay below the drawn ground. */
+const BACKDROP_CLEARANCE = 1.0;
+
+/**
+ * The backdrop's ~30 m triangles bridge gullies and cuttings and would poke through the chunk
+ * terrain as flat green patches. Check every heightmap sample and lower only the corners of
+ * triangles that rise above the ground there, so open slopes keep their height.
+ */
+function keepBackdropUnderTerrain(
+  pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  segX: number,
+  segZ: number,
+  sampler: GlobalTerrainSampler,
+  chunkSize: number
+) {
+  const stepX = (sampler.maxX - sampler.minX) / segX;
+  const stepZ = (sampler.maxZ - sampler.minZ) / segZ;
+  const row = segX + 1;
+  for (let z = sampler.minZ; z <= sampler.maxZ; z += sampler.step) {
+    for (let x = sampler.minX; x <= sampler.maxX; x += sampler.step) {
+      const h = sampler.sample(x, z);
+      if (h <= 0.14) continue; // lake: the water covers whatever is below it
+      const limit = Math.min(h, sampler.sampleRenderedMesh(x, z, chunkSize)) - BACKDROP_CLEARANCE;
+      const ix = Math.min(segX - 1, Math.floor((x - sampler.minX) / stepX));
+      const iz = Math.min(segZ - 1, Math.floor((z - sampler.minZ) / stepZ));
+      const u = (x - sampler.minX) / stepX - ix;
+      const v = (z - sampler.minZ) / stepZ - iz;
+      // Same diagonal as PlaneGeometry: (x0, z1) - (x1, z0)
+      const i00 = iz * row + ix;
+      const i10 = i00 + 1;
+      const i01 = i00 + row;
+      const i11 = i01 + 1;
+      const [ids, weights] =
+        u + v <= 1 ? [[i00, i10, i01], [1 - u - v, u, v]] : [[i11, i01, i10], [u + v - 1, 1 - u, 1 - v]];
+      const excess = ids.reduce((sum, id, k) => sum + pos.getY(id) * weights[k], 0) - limit;
+      if (excess > 0) for (const id of ids) pos.setY(id, pos.getY(id) - excess);
+    }
+  }
+}
+
 /**
  * Builds a Float32 heightmap texture from our exact 10m swissALTI3D grid
  * so the Lake Zug water shader knows exact water depth at every pixel -> real shoreline foam!
@@ -543,7 +584,7 @@ async function loadLakeDepthTexture(): Promise<{ tex: THREE.DataTexture; meta: L
 }
 
 /**
- * Global backdrop + Link's Awakening Depth-Based Shoreline Foam Lake Zug water + Lorze river + Alps!
+ * Global backdrop + Link's Awakening Depth-Based Shoreline Foam Lake Zug water + streams + Alps!
  */
 export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerrainSampler): GlobalBackdrop {
   const group = new THREE.Group();
@@ -552,8 +593,8 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
   const depth = b.maxZ - b.minZ;
 
   // 1. Global Low-Res Mountain & Valley Backdrop Mesh (1 draw call, centered on manifest bounds!)
-  const segX = 110;
-  const segZ = 140;
+  const segX = 220; // ~14 m x 16 m: halves how far gullies pull the surface down
+  const segZ = 280;
   const bgGeo = new THREE.PlaneGeometry(width, depth, segX, segZ);
   bgGeo.rotateX(-Math.PI / 2);
   bgGeo.translate((b.minX + b.maxX) * 0.5, 0, (b.minZ + b.maxZ) * 0.5);
@@ -579,6 +620,7 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
     cols[i * 3 + 1] = tmp.g;
     cols[i * 3 + 2] = tmp.b;
   }
+  keepBackdropUnderTerrain(pos, segX, segZ, sampler, manifest.meta.chunkSize);
   bgGeo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
   bgGeo.computeVertexNormals();
 
@@ -644,6 +686,11 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
       uniform vec3 uBed;
       varying vec3 vWorldPos;
 
+      float bathyDepth(vec2 xz) {
+        vec2 uv = ((xz - uBathyMin) / uBathyStep + 0.5) / uBathySize;
+        return texture2D(uBathyTex, clamp(uv, 0.0, 1.0)).r;
+      }
+
       void main() {
         // Sample exact 10m terrain elevation underneath this water pixel!
         vec2 hUv = (vWorldPos.xz - uBounds.xy) / uBounds.zw;
@@ -658,8 +705,17 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
 
         if (uHasBathy > 0.5) {
           // --- swissBATHY3D: real depth below 413.72 m (8 m grid, half-float, bilinear) ---
-          vec2 bUv = ((vWorldPos.xz - uBathyMin) / uBathyStep + 0.5) / uBathySize;
-          float depth = texture2D(uBathyTex, clamp(bUv, 0.0, 1.0)).r;
+          float depth = bathyDepth(vWorldPos.xz);
+          // Is there real lake within ~10 m? Surveyed land far from it is no shore: it only shows
+          // this plane where the drawn ground dips below lake level (carved beds near the shore).
+          float nearby = depth;
+          for (int i = 0; i < 8; i++) {
+            float a = float(i) * 0.785398;
+            nearby = max(nearby, bathyDepth(vWorldPos.xz + vec2(cos(a), sin(a)) * 10.0));
+          }
+          float shore = smoothstep(-0.3, 0.1, nearby);
+          // Surveyed land all round: no water here, the drawn ground shows (also under hills)
+          if (shore <= 0.0 && inMap > 0.5) discard;
           // No land is drawn outside the world: never show shallows there. Beyond a lake edge of the
           // world fade to >= 25 m over 150 m; beyond a land edge (clamped terrain sample is dry) go
           // straight to deep so no shore band or foam lip wraps the outside of the world.
@@ -694,7 +750,7 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
           float waveRing = sin(d * 7.5 + uTime * 2.8 + r1 * 1.2);
           float foamBand = smoothstep(0.55, 0.9, waveRing) * smoothstep(0.0, 0.6, shallow) * 0.6;
           float lip = max(smoothstep(0.35, 0.95, edge), 1.0 - smoothstep(0.0, 0.35, depth));
-          float totalFoam = clamp(foamBand + lip * 0.95, 0.0, 1.0);
+          float totalFoam = clamp(foamBand + lip * 0.95, 0.0, 1.0) * shore;
           col = mix(col, uFoam, totalFoam);
 
           float spark = smoothstep(0.92, 0.995, sin(vWorldPos.x * 0.42 + uTime * 2.3) * cos(vWorldPos.z * 0.38 - uTime * 1.9) * 0.5 + 0.5);
@@ -742,51 +798,8 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
   waterMesh.name = "lake";
   group.add(waterMesh);
 
-  // 3. Lorze River Ribbon flowing from Baar into Lake Zug
-  const riverPositions: number[] = [];
-  const riverNormals: number[] = [];
-  for (let li = 0; li < manifest.rivers.length; li++) {
-    const line = manifest.rivers[li];
-    // Surveyed stream width (Lorze 12 m, named brooks 3 m, unnamed 1.6 m); 11 m for old manifests.
-    const halfW = (manifest.riverWidths?.[li] ?? 11) * 0.5;
-    for (let i = 0; i < line.length - 1; i++) {
-      const [x0, y0, z0] = line[i];
-      const [x1, y1, z1] = line[i + 1];
-      const dx = x1 - x0;
-      const dz = z1 - z0;
-      const len = Math.hypot(dx, dz);
-      if (len < 0.5) continue;
-      const nx = (-dz / len) * halfW;
-      const nz = (dx / len) * halfW;
-      const ya = y0 + 0.38;
-      const yb = y1 + 0.38;
-      riverPositions.push(
-        x0 + nx, ya, z0 + nz,
-        x0 - nx, ya, z0 - nz,
-        x1 + nx, yb, z1 + nz,
-        x0 - nx, ya, z0 - nz,
-        x1 - nx, yb, z1 - nz,
-        x1 + nx, yb, z1 + nz
-      );
-      for (let k = 0; k < 6; k++) riverNormals.push(0, 1, 0);
-    }
-  }
-  if (riverPositions.length > 0) {
-    const rGeo = new THREE.BufferGeometry();
-    rGeo.setAttribute("position", new THREE.Float32BufferAttribute(riverPositions, 3));
-    rGeo.setAttribute("normal", new THREE.Float32BufferAttribute(riverNormals, 3));
-    const rMat = new THREE.MeshPhysicalMaterial({
-      color: "#43d2e6",
-      roughness: 0.12,
-      clearcoat: 0.85,
-      emissive: "#1c9eb5",
-      emissiveIntensity: 0.14,
-      side: THREE.DoubleSide,
-    });
-    const river = new THREE.Mesh(rGeo, rMat);
-    river.name = "river";
-    group.add(river);
-  }
+  // 3. Streams: smooth flowing ribbons with banks (shares the lake's colours and clock)
+  group.add(buildStreams(manifest, sampler, waterUniforms));
 
   // 4. Bespoke Hero Zytturm Clock Tower, Half-Timbered Burg Zug Keep, St. Oswald Gilded Cross & Seepromenade Pavilion (Batched!)
   if (manifest.zytturm) {

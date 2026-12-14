@@ -24,6 +24,7 @@ DEPENDENTS = [
     "tlm_layers/tlm_objects.py",
     "tlm_layers/build_names.py",             # needs terrain_height_4m.bin
     "tlm_layers/bake_lake_bathymetry.py",    # needs terrain_height_4m.bin
+    "tlm_layers/bake_ground_detail.py",      # needs the t_*.png splat maps
     "bake_ui_map.py",
     "verify_colliders.py",
 ]

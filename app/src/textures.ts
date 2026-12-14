@@ -65,73 +65,257 @@ export function createSlateRoofTexture(): THREE.CanvasTexture {
   return createTerracottaRoofTexture("#5b616b", "#3d424a");
 }
 
-/** Modern flat concrete/gravel roof texture */
-export function createFlatRoofTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const [c, ctx] = makeCanvas(size);
-  ctx.fillStyle = "#cbc7be";
-  ctx.fillRect(0, 0, size, size);
+/* ------------------------------------------------------------------------------------------------
+ * Building surfaces (chunkManager.ts). All are canvas textures on metre UVs: `repeat` = 1 / metres
+ * covered. Canvas textures are mipmapped and flipY, so colour and normal map always line up.
+ * Contrast is kept low on purpose: strong joints read as bathroom tiles and shimmer at distance.
+ * ---------------------------------------------------------------------------------------------- */
 
-  let seed = 77;
-  const rand = () => {
+function seededRandom(seed: number): () => number {
+  return () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  for (let i = 0; i < 420; i++) {
+}
+
+/** Soft round blobs, drawn wrapped so the texture tiles without seams. */
+function mottle(ctx: CanvasRenderingContext2D, size: number, count: number, rMin: number, rMax: number, fills: string[], seed: number) {
+  const rand = seededRandom(seed);
+  for (let i = 0; i < count; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 1.5 + rand() * 3.2;
-    ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.28)" : "rgba(110,105,98,0.2)";
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
+    const r = rMin + rand() * (rMax - rMin);
+    ctx.fillStyle = fills[i % fills.length];
+    for (const dx of [-size, 0, size]) {
+      for (const dy of [-size, 0, size]) {
+        ctx.beginPath();
+        ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
-  ctx.strokeStyle = "rgba(120,115,108,0.22)";
-  ctx.lineWidth = 2;
-  for (let g = 0; g < size; g += 64) {
-    ctx.beginPath();
-    ctx.moveTo(g, 0);
-    ctx.lineTo(g, size);
-    ctx.moveTo(0, g);
-    ctx.lineTo(size, g);
-    ctx.stroke();
+}
+
+/** Calm hand-finished render: barely-there cloudy patches, no lines. ~6 m. */
+export function createSoftPlasterTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256);
+  ctx.fillStyle = "#f7f5f1";
+  ctx.fillRect(0, 0, 256, 256);
+  mottle(ctx, 256, 90, 8, 28, ["rgba(255,255,255,0.16)", "rgba(190,176,156,0.055)"], 42);
+  mottle(ctx, 256, 700, 0.8, 1.8, ["rgba(255,255,255,0.22)", "rgba(150,136,118,0.08)"], 7);
+  return finalizeTexture(c, 1 / 6, 1 / 6);
+}
+
+/** Staggered courses of rounded blocks: `rows` x `cols` blocks over `metresU` x `metresV`. */
+function coursedTexture(rows: number, cols: number, metresU: number, metresV: number, mortar: string, tones: string[], gap: number, seed: number): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size);
+  ctx.fillStyle = mortar;
+  ctx.fillRect(0, 0, size, size);
+  const h = size / rows;
+  const w = size / cols;
+  const rand = seededRandom(seed);
+  for (let r = 0; r < rows; r++) {
+    const shift = (r % 2) * w * 0.5 + (rand() - 0.5) * w * 0.2;
+    const rowTones = Array.from({ length: cols }, () => tones[Math.floor(rand() * tones.length)]);
+    for (let i = -1; i <= cols; i++) {
+      const x = i * w + shift;
+      ctx.fillStyle = rowTones[(i + cols) % cols];
+      ctx.beginPath();
+      ctx.roundRect(x + gap / 2, r * h + gap / 2, w - gap, h - gap, 3);
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,250,240,0.14)";
+      ctx.fillRect(x + gap, r * h + gap, w - gap * 2, 2);
+    }
   }
-  return finalizeTexture(c, 0.14, 0.14);
+  return finalizeTexture(c, 1 / metresU, 1 / metresV);
+}
+
+/** Warm limestone ashlar for churches, civic buildings and plinths: blocks ~1.1 x 0.5 m. */
+export function createAshlarTexture(): THREE.CanvasTexture {
+  return coursedTexture(8, 4, 4.4, 4, "#d8d0c2", ["#efeade", "#e9e3d5", "#f3eee4", "#e5dfd2"], 3, 911);
+}
+
+/** Pale-mortar clay brick, bricks ~0.45 x 0.18 m (toy scale). */
+export function createSoftBrickTexture(): THREE.CanvasTexture {
+  return coursedTexture(12, 5, 2.25, 2.2, "#d3a48c", ["#c4694f", "#bd6149", "#c97257", "#b85d45"], 3.5, 1291);
+}
+
+/** Horizontal cedar boards ~0.3 m high. */
+export function createPlankTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const [c, ctx] = makeCanvas(size);
+  const tones = ["#b57a48", "#aa7040", "#bd8250", "#a86c3d"];
+  const rand = seededRandom(557);
+  const h = size / 8;
+  for (let r = 0; r < 8; r++) {
+    ctx.fillStyle = tones[r % tones.length];
+    ctx.fillRect(0, r * h, size, h);
+    for (let i = 0; i < 7; i++) {
+      ctx.fillStyle = "rgba(95,56,28,0.14)";
+      ctx.fillRect(rand() * size, r * h + 5 + rand() * (h - 12), 20 + rand() * 60, 1.5);
+    }
+    ctx.fillStyle = "rgba(255,225,190,0.28)";
+    ctx.fillRect(0, r * h + 2, size, 3);
+    ctx.fillStyle = "rgba(70,38,18,0.55)";
+    ctx.fillRect(0, r * h + h - 3, size, 3);
+  }
+  return finalizeTexture(c, 1 / 2.4, 1 / 2.4);
+}
+
+export interface SurfaceTextures {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+}
+
+/** Tangent-space normal map of a wrapped height field (row 0 = top of the canvas). */
+function normalFromHeight(height: Float32Array, size: number, strength: number, repeat: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(size);
+  const img = ctx.createImageData(size, size);
+  const at = (x: number, y: number) => height[((y + size) % size) * size + ((x + size) % size)];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const nx = -(at(x + 1, y) - at(x - 1, y)) * strength;
+      const ny = (at(x, y + 1) - at(x, y - 1)) * strength; // canvas is flipped: up = -row
+      const inv = 1 / Math.hypot(nx, ny, 1);
+      const i = (y * size + x) * 4;
+      img.data[i] = Math.round((nx * inv * 0.5 + 0.5) * 255);
+      img.data[i + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
+      img.data[i + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = finalizeTexture(c, repeat, repeat);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+/**
+ * Chunky rounded roof tiles (~0.6 m, toy scale) laid in overlapping scalloped rows.
+ * The bottom of the canvas is down-slope.
+ */
+export function createScallopRoofTextures(baseHex: string, darkHex: string): SurfaceTextures {
+  const size = 256;
+  const rows = 4;
+  const cols = 4;
+  const metres = 2.4;
+  const h = size / rows;
+  const w = size / cols;
+  const bulge = h * 0.3;
+  const [c, ctx] = makeCanvas(size);
+  const img = ctx.createImageData(size, size);
+  const height = new Float32Array(size * size);
+  const base = new THREE.Color(baseHex);
+  const dark = new THREE.Color(darkHex);
+  const light = base.clone().lerp(new THREE.Color("#fff3e2"), 0.2);
+  const col = new THREE.Color();
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Which row's tile is visible here: the one above hangs its rounded lip over this row
+      let row = Math.floor(y / h);
+      const into = y - row * h;
+      const shapeAt = (r: number) => {
+        const sx = (x + (((r % 2) + 2) % 2) * w * 0.5) % size;
+        const u = (sx % w) / w;
+        return { u, i: Math.floor(sx / w), drop: bulge * Math.sqrt(Math.max(0, 1 - (2 * u - 1) ** 2)) };
+      };
+      const above = shapeAt(row - 1);
+      let tile = above;
+      let along: number; // 0 at the top of the exposed tile, 1 at its lip
+      let shadow = 0;
+      if (into < above.drop) {
+        row -= 1;
+        along = (into + h) / (h + above.drop);
+      } else {
+        tile = shapeAt(row);
+        along = into / (h + tile.drop);
+        shadow = Math.max(0, 1 - (into - above.drop) / 9);
+      }
+      const gap = Math.min(tile.u, 1 - tile.u) * w;
+      const joint = Math.max(0, 1 - gap / 2.5);
+      const lip = Math.max(0, (along - 0.82) / 0.18);
+      const tone = ((((row + rows) % rows) * 7 + tile.i * 5) % 9) / 9 - 0.5;
+
+      col.copy(base).lerp(light, lip * 0.75);
+      col.lerp(dark, Math.min(1, shadow * 0.65 + joint * 0.45));
+      col.offsetHSL(tone * 0.012, 0, tone * 0.055);
+      const k = (y * size + x) * 4;
+      const rgb = col.getHex(THREE.SRGBColorSpace);
+      img.data[k] = (rgb >> 16) & 255;
+      img.data[k + 1] = (rgb >> 8) & 255;
+      img.data[k + 2] = rgb & 255;
+      img.data[k + 3] = 255;
+      const dome = Math.sin(Math.PI * Math.min(1, Math.max(0, tile.u)));
+      height[y * size + x] = (0.35 * along + 0.3 * dome) * (1 - joint * 0.6);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return { map: finalizeTexture(c, 1 / metres, 1 / metres), normalMap: normalFromHeight(height, size, 5, 1 / metres) };
+}
+
+/** Flat roof: fine even gravel / membrane, no grid. ~8 m. Tinted per building by vertex colour. */
+export function createFlatRoofTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256);
+  ctx.fillStyle = "#d6d3cc";
+  ctx.fillRect(0, 0, 256, 256);
+  mottle(ctx, 256, 40, 14, 34, ["rgba(255,255,255,0.08)", "rgba(120,112,100,0.05)"], 77);
+  mottle(ctx, 256, 1100, 0.7, 1.5, ["rgba(255,255,255,0.3)", "rgba(105,100,92,0.16)"], 78);
+  return finalizeTexture(c, 1 / 8, 1 / 8);
 }
 
 /** Modern Zug green sedum eco-roof texture */
 export function createGreenRoofTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const [c, ctx] = makeCanvas(size);
-  ctx.fillStyle = "#7cb565";
-  ctx.fillRect(0, 0, size, size);
-  let seed = 91;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-  for (let i = 0; i < 360; i++) {
-    ctx.fillStyle = i % 3 === 0 ? "rgba(160,210,112,0.5)" : "rgba(95,148,72,0.4)";
-    ctx.beginPath();
-    ctx.arc(rand() * size, rand() * size, 3 + rand() * 6, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  return finalizeTexture(c, 0.15, 0.15);
+  const [c, ctx] = makeCanvas(256);
+  ctx.fillStyle = "#8dbd6c";
+  ctx.fillRect(0, 0, 256, 256);
+  mottle(ctx, 256, 260, 3, 11, ["rgba(178,214,116,0.45)", "rgba(104,152,82,0.35)", "rgba(196,170,110,0.25)"], 91);
+  return finalizeTexture(c, 1 / 7, 1 / 7);
 }
 
-/** Standing-seam zinc / patina copper metal roof */
+/** Standing-seam zinc / patina copper metal roof; seams run up the slope, ~0.6 m apart. */
 export function createMetalRoofTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const [c, ctx] = makeCanvas(size);
-  ctx.fillStyle = "#6c8c96";
-  ctx.fillRect(0, 0, size, size);
-  for (let x = 0; x < size; x += 24) {
-    ctx.fillStyle = "rgba(255,255,255,0.16)";
-    ctx.fillRect(x, 0, 4, size);
-    ctx.fillStyle = "rgba(30,50,60,0.24)";
-    ctx.fillRect(x + 4, 0, 3, size);
+  const [c, ctx] = makeCanvas(256);
+  ctx.fillStyle = "#8aa6ae";
+  ctx.fillRect(0, 0, 256, 256);
+  for (let x = 0; x < 256; x += 64) {
+    ctx.fillStyle = "rgba(255,255,255,0.3)";
+    ctx.fillRect(x, 0, 7, 256);
+    ctx.fillStyle = "rgba(40,64,74,0.22)";
+    ctx.fillRect(x + 7, 0, 5, 256);
   }
-  return finalizeTexture(c, 0.2, 0.2);
+  return finalizeTexture(c, 1 / 2.4, 1 / 2.4);
+}
+
+/** Window pane: sky reflection at the top, warm sill shadow, a diagonal glint and a hint of curtains. */
+export function createWindowGlassTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(128);
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, "#ffffff");
+  grad.addColorStop(0.55, "#c4cfda");
+  grad.addColorStop(1, "#8f99a8");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillStyle = "rgba(255,255,255,0.45)";
+  ctx.beginPath();
+  ctx.moveTo(18, 128);
+  ctx.lineTo(78, 0);
+  ctx.lineTo(102, 0);
+  ctx.lineTo(42, 128);
+  ctx.fill();
+  ctx.fillStyle = "rgba(255,244,226,0.38)";
+  for (const [x0, dir] of [[0, 1], [128, -1]]) {
+    ctx.beginPath();
+    ctx.moveTo(x0, 0);
+    ctx.lineTo(x0 + dir * 34, 0);
+    ctx.quadraticCurveTo(x0 + dir * 24, 60, x0 + dir * 10, 128);
+    ctx.lineTo(x0, 128);
+    ctx.fill();
+  }
+  const tex = finalizeTexture(c, 1, 1);
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
 }
 
 /** Iconic Zug Zytturm blue-and-white checkered/diamond roof tiles */
@@ -207,118 +391,6 @@ export function createClockFaceTexture(): THREE.CanvasTexture {
   ctx.arc(cx, cy, 10, 0, Math.PI * 2);
   ctx.fill();
 
-  return finalizeTexture(c, 1, 1);
-}
-
-/** Clean warm Swiss asphalt road surface (toy-stylized, soft aggregate) */
-export function createAsphaltTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const [c, ctx] = makeCanvas(size);
-  ctx.fillStyle = "#7a7d84";
-  ctx.fillRect(0, 0, size, size);
-
-  let seed = 2026;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-  for (let i = 0; i < 650; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 1 + rand() * 2.4;
-    ctx.fillStyle = i % 2 === 0 ? "rgba(255,255,255,0.09)" : "rgba(40,42,48,0.12)";
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  return finalizeTexture(c, 1, 1);
-}
-
-/** Cozy Swiss Altstadt rounded cobblestone texture */
-export function createCobbleTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const [c, ctx] = makeCanvas(size);
-  ctx.fillStyle = "#afa698";
-  ctx.fillRect(0, 0, size, size);
-
-  const rows = 8;
-  const cols = 6;
-  const h = size / rows;
-  const w = size / cols;
-  const tones = ["#dfd7c8", "#d2c9b8", "#e8e1d3", "#c9c0b1", "#dad2c2", "#e2d9c8"];
-
-  for (let r = 0; r < rows; r++) {
-    const shift = (r % 2) * (w * 0.5);
-    for (let col = -1; col <= cols; col++) {
-      const x = col * w + shift;
-      const y = r * h;
-      ctx.fillStyle = tones[(r * 7 + col * 3 + 12) % tones.length];
-      ctx.beginPath();
-      ctx.roundRect(x + 2, y + 2, w - 4, h - 4, 7);
-      ctx.fill();
-
-      ctx.fillStyle = "rgba(255,255,255,0.28)";
-      ctx.beginPath();
-      ctx.roundRect(x + 4, y + 4, w - 10, 5, 3);
-      ctx.fill();
-
-      ctx.strokeStyle = "rgba(90, 78, 66, 0.28)";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    }
-  }
-  return finalizeTexture(c, 1, 1);
-}
-
-/** Clean Pokopia-style light flagstone / stone sidewalk & plaza texture */
-export function createFlagstoneTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const [c, ctx] = makeCanvas(size);
-  ctx.fillStyle = "#c2bab0";
-  ctx.fillRect(0, 0, size, size);
-
-  const n = 4;
-  const s = size / n;
-  const tones = ["#eeebe4", "#e5e0d5", "#f2efe8", "#ded8cc"];
-
-  for (let r = 0; r < n; r++) {
-    for (let col = 0; col < n; col++) {
-      const x = col * s;
-      const y = r * s;
-      ctx.fillStyle = tones[(r * 3 + col * 5) % tones.length];
-      ctx.beginPath();
-      ctx.roundRect(x + 2.5, y + 2.5, s - 5, s - 5, 5);
-      ctx.fill();
-
-      ctx.fillStyle = "rgba(255,255,255,0.35)";
-      ctx.fillRect(x + 5, y + 5, s - 10, 4);
-
-      ctx.strokeStyle = "rgba(110, 102, 92, 0.25)";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-  }
-  return finalizeTexture(c, 1, 1);
-}
-
-/** Forest floor / stratified cliff earth texture */
-export function createCliffTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const [c, ctx] = makeCanvas(size);
-  ctx.fillStyle = "#6e9e4a";
-  ctx.fillRect(0, 0, size, size);
-
-  let seed = 313;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-  for (let i = 0; i < 360; i++) {
-    ctx.fillStyle = i % 3 === 0 ? "rgba(155, 118, 76, 0.45)" : "rgba(86, 134, 58, 0.45)";
-    ctx.beginPath();
-    ctx.arc(rand() * size, rand() * size, 4 + rand() * 8, 0, Math.PI * 2);
-    ctx.fill();
-  }
   return finalizeTexture(c, 1, 1);
 }
 
@@ -398,33 +470,4 @@ export function createBrickWallTexture(): THREE.CanvasTexture {
     }
   }
   return finalizeTexture(c, 0.22, 0.22);
-}
-
-/** Lush Pokopia / Link's Awakening spring meadow grass texture */
-export function createGrassTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const [c, ctx] = makeCanvas(size);
-  ctx.fillStyle = "#91d85a";
-  ctx.fillRect(0, 0, size, size);
-
-  let seed = 1337;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-  for (let i = 0; i < 340; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 3 + rand() * 7;
-    ctx.fillStyle =
-      i % 3 === 0
-        ? "rgba(168, 234, 106, 0.55)"
-        : i % 3 === 1
-        ? "rgba(118, 196, 68, 0.45)"
-        : "rgba(188, 242, 124, 0.45)";
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  return finalizeTexture(c, 1, 1);
 }
