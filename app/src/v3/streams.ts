@@ -229,6 +229,9 @@ function createWaterMaterial(palette: WaterPalette): THREE.ShaderMaterial {
 
         float alpha = mix(0.9, 0.97, deep) * (1.0 - smoothstep(0.94, 1.0, side)) * vFade;
         gl_FragColor = vec4(col, alpha);
+        // Does the output conversion when drawn straight to the screen; nothing when the post passes do it
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

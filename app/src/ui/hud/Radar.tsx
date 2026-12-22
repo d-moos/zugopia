@@ -17,6 +17,7 @@ import {
 import { getPlaceNames, loadPlaceNames } from "./placeNames";
 import { getTrackedQuest } from "./questSelectors";
 import "./map.css";
+import { IS_TOUCH } from "../../device";
 
 /** World radius shown from the centre of the disc to its inner edge, in metres. */
 const RADIUS_M = 170;
@@ -92,7 +93,7 @@ export const Radar: React.FC = () => {
   const visible = mode === "EXPLORE" && !interior;
   const areaName = useHudStore((s) => s.areaName);
   const areaShort = LANDMARKS.find((l) => l.name === areaName)?.short ?? areaName;
-  const running = visible && !narrow;
+  const running = visible && (!narrow || IS_TOUCH);
 
   const tracked = useMemo(() => getTrackedQuest({ bundle, locale, activeQuests }), [bundle, locale, activeQuests]);
   const goal = tracked?.marker ?? null;

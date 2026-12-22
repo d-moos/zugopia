@@ -13,6 +13,8 @@ import { QuestBanner } from "./hud/QuestBanner";
 import { Radar } from "./hud/Radar";
 import { uiThemeToCssVars } from "./uiTheme";
 import { MAP } from "../maps";
+import { IS_TOUCH } from "../device";
+import { TouchControls } from "./hud/TouchControls";
 
 interface RpgHudProps {
   onInteract: () => void;
@@ -105,8 +107,9 @@ export const RpgHud: React.FC<RpgHudProps> = ({ onInteract }) => {
   const themeStyle = uiThemeToCssVars(bundle.uiTheme ?? DEFAULT_UI_THEME);
 
   return (
-    <div className="rpg-theme-scope hud-root" style={themeStyle}>
+    <div className={`rpg-theme-scope hud-root${IS_TOUCH ? " hud-touch" : ""}`} style={themeStyle}>
       <ExploreHud onInteract={onInteract} />
+      {IS_TOUCH && <TouchControls />}
       <Radar />
       <QuestBanner />
       <DialogueScene />

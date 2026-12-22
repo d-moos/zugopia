@@ -900,10 +900,17 @@ export function buildTransitSystem(
   const sbbCars = sbbPath.totalLength > 50
     ? [buildTrainCar("#f5f7fa", "#d92b2b", 11.2), buildTrainCar("#f5f7fa", "#d92b2b", 11.2), buildTrainCar("#f5f7fa", "#d92b2b", 11.2)]
     : [];
-  sbbCars.forEach((c) => group.add(c));
+  // The names of moving vehicles are what app/src/audio finds them by
+  sbbCars.forEach((c) => {
+    c.name = "vehicle-train";
+    group.add(c);
+  });
 
   const zbbCar = zbbPath.totalLength > 50 ? buildTrainCar("#2c74c7", "#ffffff", 9.2) : null;
-  if (zbbCar) group.add(zbbCar);
+  if (zbbCar) {
+    zbbCar.name = "vehicle-funicular";
+    group.add(zbbCar);
+  }
 
   // ZVB City Buses on real stitched Zug avenues!
   const zvbBuses: { mesh: THREE.Group; path: ExactTrackPath; speed: number; phase: number }[] = [];
@@ -911,6 +918,7 @@ export function buildTransitSystem(
     const bp = new ExactTrackPath(rPts, 0.22);
     if (bp.totalLength > 120) {
       const busMesh = buildZvbBus();
+      busMesh.name = "vehicle-bus";
       group.add(busMesh);
       zvbBuses.push({ mesh: busMesh, path: bp, speed: 0.045 + idx * 0.008, phase: idx * 2.1 });
     }
@@ -921,14 +929,20 @@ export function buildTransitSystem(
   const harborPromenadeRoute: [number, number, number][] = (MAP.ambience?.harborShip ?? []).map(([x, z]) => [x, 0.24, z]);
   const msZugHarborPath = harborPromenadeRoute.length >= 2 ? new ExactTrackPath(harborPromenadeRoute, 0.04) : null;
   const msZugShip = msZugHarborPath ? buildLakeSteamer() : null;
-  if (msZugShip) group.add(msZugShip);
+  if (msZugShip) {
+    msZugShip.name = "vehicle-ship";
+    group.add(msZugShip);
+  }
 
   // 2) 'MS Rigi' cruising the full official BAV SGZ Bahnhofsteg -> Landsgemeindeplatz -> Oberwil route!
   const fullShipPath = manifest.shipRoute && manifest.shipRoute.length >= 2
     ? new ExactTrackPath(manifest.shipRoute, 0.04)
     : null;
   const msRigiShip = fullShipPath && fullShipPath.totalLength > 100 ? buildLakeSteamer() : null;
-  if (msRigiShip) group.add(msRigiShip);
+  if (msRigiShip) {
+    msRigiShip.name = "vehicle-ship";
+    group.add(msRigiShip);
+  }
 
   const tmpPos = new THREE.Vector3();
   const tmpDir = new THREE.Vector3();

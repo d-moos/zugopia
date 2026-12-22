@@ -34,15 +34,15 @@ function lobeGeometry(l: Lobe, detail = 1): THREE.BufferGeometry {
 }
 
 /** Scalloped cone tier, flat shaded like the rest of the toy look. */
-function tierGeometry(y: number, r: number, h: number, phase: number): THREE.BufferGeometry {
-  const g = new THREE.ConeGeometry(r, h, 10, 1);
+function tierGeometry(y: number, r: number, h: number, phase: number, far = false): THREE.BufferGeometry {
+  const g = far ? new THREE.ConeGeometry(r * 1.04, h, 6, 1, true) : new THREE.ConeGeometry(r, h, 10, 1);
   const pos = g.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const vx = pos.getX(i);
     const vy = pos.getY(i);
     const vz = pos.getZ(i);
     let k = 1.0;
-    if (Math.hypot(vx, vz) > 0.05) {
+    if (!far && Math.hypot(vx, vz) > 0.05) {
       const normH = (vy + h * 0.5) / h;
       k += (1.0 - normH) * 0.14 * Math.sin(Math.atan2(vz, vx) * 6 + phase);
     }
@@ -88,16 +88,23 @@ function crownGeometry(
   return merged;
 }
 
-function createCrownGeometries(): Record<CrownShape, THREE.BufferGeometry> {
+/**
+ * The crown shapes. `far`: the same outlines with about a quarter of the triangles, for trees that are
+ * only a few pixels high (ChunkManager swaps them in; the instances stay the same).
+ */
+function createCrownGeometries(far = false): Record<CrownShape, THREE.BufferGeometry> {
   const leafTop = new THREE.Color("#ffffdc");
   const leafBot = new THREE.Color("#4d8260");
   const needleTop = new THREE.Color("#ffffff");
   const needleBot = new THREE.Color().setRGB(0.14, 0.22, 0.32);
+  // A plain icosahedron lies inside the rounder shape: a little larger, it covers the same area
+  const lobe = (l: Lobe) =>
+    far ? lobeGeometry({ ...l, rx: l.rx * 1.07, ry: l.ry * 1.07, rz: l.rz * 1.07 }, 0) : lobeGeometry(l);
   const broad = (lobes: Lobe[], extra: THREE.BufferGeometry[] = []) =>
-    crownGeometry([...lobes.map((l) => lobeGeometry(l)), ...extra], BROAD_HEIGHT, leafBot, leafTop);
+    crownGeometry([...lobes.map(lobe), ...extra], BROAD_HEIGHT, leafBot, leafTop);
   const tiers = (list: [number, number, number][]) =>
     crownGeometry(
-      list.map(([y, r, h], i) => tierGeometry(y, r, h, i * 1.1)),
+      list.map(([y, r, h], i) => tierGeometry(y, r, h, i * 1.1, far)),
       CONIFER_HEIGHT,
       needleBot,
       needleTop
@@ -143,9 +150,9 @@ function createCrownGeometries(): Record<CrownShape, THREE.BufferGeometry> {
     ]),
     pine: crownGeometry(
       [
-        lobeGeometry({ x: 0.0, y: 5.5, z: 0.0, rx: 1.95, ry: 0.85, rz: 1.95 }),
-        lobeGeometry({ x: 0.55, y: 6.3, z: 0.2, rx: 1.15, ry: 0.6, rz: 1.15 }),
-        lobeGeometry({ x: -0.95, y: 4.55, z: -0.3, rx: 1.0, ry: 0.48, rz: 1.0 }),
+        lobe({ x: 0.0, y: 5.5, z: 0.0, rx: 1.95, ry: 0.85, rz: 1.95 }),
+        lobe({ x: 0.55, y: 6.3, z: 0.2, rx: 1.15, ry: 0.6, rz: 1.15 }),
+        lobe({ x: -0.95, y: 4.55, z: -0.3, rx: 1.0, ry: 0.48, rz: 1.0 }),
       ],
       CONIFER_HEIGHT,
       needleBot,
@@ -333,8 +340,25 @@ function chooseLook(code: number, x: number, y: number, z: number): LookName {
 export interface TreeLibrary {
   trunkGeo: THREE.BufferGeometry;
   crownGeos: Record<CrownShape, THREE.BufferGeometry>;
+  farCrownGeos: Record<CrownShape, THREE.BufferGeometry>;
   trunkMat: THREE.MeshStandardMaterial;
   crownMat: THREE.MeshStandardMaterial;
+}
+
+/** One low bush, 1 x 1 x 1 m on the ground (hedges.layer.ts scales it); same baked shading as the crowns. */
+export function createBushGeometry(): THREE.BufferGeometry {
+  const lobe = lobeGeometry({ x: 0, y: 0.38, z: 0, rx: 0.5, ry: 0.6, rz: 0.5 });
+  // Drop the triangles that would be under the ground
+  const p = lobe.attributes.position.array;
+  const keep: number[] = [];
+  for (let i = 0; i < p.length; i += 9) {
+    if (Math.max(p[i + 1], p[i + 4], p[i + 7]) > 0) for (let k = 0; k < 9; k++) keep.push(p[i + k]);
+  }
+  lobe.dispose();
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(keep, 3));
+  g.computeVertexNormals();
+  return crownGeometry([g], 1, new THREE.Color("#4d8260"), new THREE.Color("#ffffdc"));
 }
 
 /** Shared by all chunks: never dispose these with a chunk. */
@@ -345,7 +369,14 @@ export function createTreeLibrary(uTime: { value: number }): TreeLibrary {
   // Trees have no footprint: they get the soft hole around the character instead
   applyOcclusionCutout(trunkMat, "hole");
   applyOcclusionCutout(crownMat, "hole");
-  return { trunkGeo: createTrunkGeometry(), crownGeos: createCrownGeometries(), trunkMat, crownMat };
+  return { trunkGeo: createTrunkGeometry(), crownGeos: createCrownGeometries(), farCrownGeos: createCrownGeometries(true), trunkMat, crownMat };
+}
+
+/** The crowns of one shape in a chunk, with both versions of that shape. */
+export interface ChunkCrown {
+  mesh: THREE.InstancedMesh;
+  near: THREE.BufferGeometry;
+  far: THREE.BufferGeometry;
 }
 
 interface PlacedTree {
@@ -366,7 +397,7 @@ export function buildChunkTrees(
   data: Float32Array,
   sampler: GlobalTerrainSampler,
   lib: TreeLibrary
-): { trunks: THREE.InstancedMesh | null; crowns: THREE.InstancedMesh[]; colliders: Float32Array } {
+): { trunks: THREE.InstancedMesh | null; crowns: ChunkCrown[]; colliders: Float32Array } {
   const trees: PlacedTree[] = [];
   const perShape = new Map<CrownShape, PlacedTree[]>();
   for (let i = 0; i + 4 < data.length; i += 5) {
@@ -416,7 +447,7 @@ export function buildChunkTrees(
   trunks.name = "tree-trunk";
   trunks.computeBoundingSphere();
 
-  const crowns: THREE.InstancedMesh[] = [];
+  const crowns: ChunkCrown[] = [];
   for (const [shape, list] of perShape) {
     const mesh = new THREE.InstancedMesh(lib.crownGeos[shape], lib.crownMat, list.length);
     list.forEach((t, i) => {
@@ -439,11 +470,43 @@ export function buildChunkTrees(
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
-    crowns.push(mesh);
+    crowns.push({ mesh, near: lib.crownGeos[shape], far: lib.farCrownGeos[shape] });
   }
 
   return { trunks, crowns, colliders };
 }
+
+/** Look of the tufts on a field: colours, width, height, how many of the places grow one, share with a flower. */
+interface TuftLook {
+  colors: THREE.Color[];
+  w: number;
+  h: number;
+  fill: number;
+  flowers: number;
+}
+
+const tuft = (colors: string[], w: number, h: number, fill: number, flowers: number): TuftLook => ({
+  colors: colors.map((c) => new THREE.Color(c)), w, h, fill, flowers,
+});
+
+// The lawn greens were picked as tints of a green blade: keep that exact look on a white one
+const BLADE = new THREE.Color("#7cd14d");
+const LAWN = tuft(["#7dd44e", "#93e05c", "#68bf43", "#a8ea6a"], 1, 1, 1, 0.24);
+LAWN.colors.forEach((c) => c.multiply(BLADE));
+
+/** By field kind (bake_fields.py): what grows is what the ground shader paints underneath. */
+const FIELD_TUFTS: TuftLook[] = [
+  tuft(["#3f8a34", "#4f9a3a", "#5fa845"], 1.25, 2.3, 1, 0), // maize
+  tuft(["#3f8a3c", "#57a048"], 1.6, 0.7, 1, 0), // potatoes, beet
+  tuft(["#e0b552", "#edc968", "#d3a548"], 1.15, 1.45, 1, 0), // ripe cereal
+  tuft(["#8a6a48"], 1, 1, 0, 0), // ploughed: bare
+  tuft(["#efdc3c", "#e2cf34", "#a9bd3e"], 1.2, 1.4, 1, 0), // rape
+  tuft(["#5fae46", "#74bd52"], 1, 0.9, 1, 0), // young cereal
+  { ...LAWN, h: 0.55, fill: 0.35, flowers: 0 }, // ley
+  { ...LAWN, h: 1.35, fill: 1, flowers: 0.6 }, // hay meadow
+  { ...LAWN, h: 0.7, fill: 0.7, flowers: 0.1 }, // pasture
+  tuft(["#9cab4e", "#b9aa5c", "#7f9c48"], 1.1, 2.0, 1, 0.05), // wet meadow, reed
+];
 
 /**
  * Cadastral-Masked Living 3D Grass & Wildflower Ring around the player (~72m radius):
@@ -480,7 +543,7 @@ export class LivingGroundCover {
     const tuftGeo = mergeGeometries(blades, false);
     blades.forEach((b) => b.dispose());
 
-    const grassMat = new THREE.MeshStandardMaterial({ color: "#7cd14d", roughness: 0.52 });
+    const grassMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.52 });
     injectWindSway(grassMat, uTime, 0.1, 0.05);
 
     this.grassInst = new THREE.InstancedMesh(tuftGeo, grassMat, 900);
@@ -517,12 +580,6 @@ export class LivingGroundCover {
     this.lastCellZ = cz;
 
     const dummy = new THREE.Object3D();
-    const gColors = [
-      new THREE.Color("#7dd44e"),
-      new THREE.Color("#93e05c"),
-      new THREE.Color("#68bf43"),
-      new THREE.Color("#a8ea6a"),
-    ];
     const fColors = [
       new THREE.Color("#fff4a3"),
       new THREE.Color("#ffacc4"),
@@ -549,27 +606,31 @@ export class LivingGroundCover {
         const wy = this.sampler.sample(wx, wz);
         if (this.sampler.isLakeAt(wx, wz, 0.4999)) continue;
         // STRICT cadastral grass check — never sprouts on asphalt, cobblestones, or sidewalks!
-        if (!this.chunks.isGrassAt(wx, wz)) continue;
+        const field = this.chunks.grassFieldAt(wx, wz);
+        if (field < 0) continue;
+        const look = field === 0 ? LAWN : (FIELD_TUFTS[Math.floor((field - 1) / 12)] ?? LAWN);
+        const h2 = this.hash(gx + 5, gz + 3);
+        if (h2 >= look.fill) continue;
         if (this.chunks.hitsBuilding(wx, wz)) continue;
 
-        const scale = 0.78 + this.hash(gx + 5, gz + 3) * 0.75;
+        const scale = 0.78 + h2 * 0.75;
         dummy.position.set(wx, wy - 0.04, wz);
         dummy.rotation.set(0, h1 * Math.PI * 2, 0);
-        dummy.scale.set(scale, scale * (0.85 + h1 * 0.4), scale);
+        dummy.scale.set(scale * look.w, scale * look.h * (0.85 + h1 * 0.4), scale * look.w);
         dummy.updateMatrix();
 
         if (gi < this.grassInst.count) {
           this.grassInst.setMatrixAt(gi, dummy.matrix);
-          this.grassInst.setColorAt(gi, gColors[Math.floor(h1 * 40) % gColors.length]);
+          this.grassInst.setColorAt(gi, look.colors[Math.floor(h1 * 40) % look.colors.length]);
           gi++;
         }
 
-        if (h1 > 0.76 && fi < this.flowerInst.count) {
+        if (h1 > 1 - look.flowers && fi < this.flowerInst.count) {
           const fx = wx + 0.35;
           const fz = wz - 0.25;
           if (this.chunks.isGrassAt(fx, fz) && !this.chunks.hitsBuilding(fx, fz)) {
             dummy.position.set(fx, wy, fz);
-            dummy.scale.setScalar(0.85 + (h1 - 0.76) * 2.8);
+            dummy.scale.setScalar(0.85 + this.hash(gx - 3, gz + 11) * 0.67);
             dummy.updateMatrix();
             this.flowerInst.setMatrixAt(fi, dummy.matrix);
             this.flowerInst.setColorAt(fi, fColors[Math.floor(h1 * 100) % fColors.length]);

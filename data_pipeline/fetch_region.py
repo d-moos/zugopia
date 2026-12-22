@@ -5,7 +5,8 @@ build then runs offline. Everything is skipped when already cached.
     python data_pipeline\\fetch_region.py seengen lenzburg          # all sources
     python data_pipeline\\fetch_region.py seengen --only tiles,av   # some of them
     sources: tiles (swissALTI3D, swissIMAGE, vector tiles, swissBUILDINGS3D), bav, av, gwr, wanderwege,
-             bathy, tlm (all swissTLM3D layers, one pass for all maps), names, chm
+             bathy, tlm (all swissTLM3D layers, one pass for all maps), names, chm,
+             habitat (BAFU / WSL habitat map: fields, hedges, single trees; needs `pip install pyogrio`)
 
 The nationwide archives (swissTLM3D 3.6 GB, swissNAMES3D, swissBOUNDARIES3D) are read by HTTP range
 request, one pass for all maps given, so list every new map in ONE call.
@@ -275,7 +276,7 @@ def script(rel, *args, rid=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("regions", nargs="+")
-    ap.add_argument("--only", default="tiles,bav,av,gwr,wanderwege,bathy,tlm,names,chm")
+    ap.add_argument("--only", default="tiles,bav,av,gwr,wanderwege,bathy,tlm,names,chm,habitat")
     args = ap.parse_args()
     only = set(args.only.split(","))
     infos = [region.Info(r) for r in args.regions]
@@ -293,6 +294,9 @@ def main():
     if "chm" in only:
         for info in infos:
             script("tlm_layers/fetch_surface3d_chm.py", rid=info.id)
+    if "habitat" in only:
+        for info in infos:
+            script("tlm_layers/fetch_habitat.py", rid=info.id)
 
 
 if __name__ == "__main__":

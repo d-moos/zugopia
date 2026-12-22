@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { touchInput } from "../../v3/touchInput";
 import type { InteriorDef } from "../schema";
 import { buildMiniPlayerAvatar, type BuiltInteriorScene } from "./interiorBuilder";
 
@@ -518,9 +519,13 @@ export function buildArenaInteriorScene(def: InteriorDef, aspect: number): Built
       if (keys.has("KeyS") || keys.has("ArrowDown")) mz += 1;
       if (keys.has("KeyA") || keys.has("ArrowLeft")) mx -= 1;
       if (keys.has("KeyD") || keys.has("ArrowRight")) mx += 1;
+      if (mx === 0 && mz === 0) {
+        mx = touchInput.x;
+        mz = touchInput.z;
+      }
       if (mx !== 0 || mz !== 0) {
         const len = Math.hypot(mx, mz);
-        const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 8.5 : 5.6) * dt;
+        const speed = (keys.has("ShiftLeft") || keys.has("ShiftRight") || touchInput.turbo ? 8.5 : 5.6) * dt;
         const nx = playerPos.x + (mx / len) * speed;
         const nz = playerPos.z + (mz / len) * speed;
         if (walkable(nx, nz)) playerPos.set(nx, 0, nz);

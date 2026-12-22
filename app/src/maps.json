@@ -19,7 +19,7 @@
    "lake": "Lake Zug",
    "mountainY": 105.0,
    "story": true,
-   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug",
+   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug · BAFU/WSL Lebensraumkarte",
    "landmarks": [
     {
      "id": "seepromenade",
@@ -598,7 +598,7 @@
    "lake": "Hallwilersee",
    "mountainY": null,
    "story": false,
-   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau",
+   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau · BAFU/WSL Lebensraumkarte",
    "landmarks": [
     {
      "id": "hallwyl",
@@ -705,7 +705,7 @@
    "lake": null,
    "mountainY": null,
    "story": false,
-   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau",
+   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau · BAFU/WSL Lebensraumkarte",
    "landmarks": [
     {
      "id": "schloss_lenzburg",

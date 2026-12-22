@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import * as THREE from "three";
 import type { ChunkManager } from "../chunkManager";
+import { releaseAfterUpload } from "../releaseGeometry";
 import type { GlobalTerrainSampler, WorldManifest } from "../types";
 
 /**
@@ -41,6 +42,7 @@ export async function installWorldLayers(ctx: WorldLayerContext): Promise<void> 
       if (obj) {
         obj.name = obj.name || `layer:${layer.name}`;
         ctx.scene.add(obj);
+        releaseAfterUpload(obj);
       }
       installed.push(layer);
     } catch (err) {

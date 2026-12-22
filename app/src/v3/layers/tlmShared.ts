@@ -2,8 +2,9 @@
  * Shared helpers for the swissTLM3D plug-in layers (tlmAreas / tlmSports / tlmWater / tlmObjects).
  * Not a layer itself (no `.layer.ts` suffix), so the layer glob ignores it.
  *
- * - Everything is merged into ONE mesh per (500 m world cell × material); a cell is shown only while the
- *   player is within `viewDist` of it, and casts shadows only within `shadowDist`.
+ * - Everything is merged into ONE mesh per (500 m world cell × material). A cell is only a list of what
+ *   stands in it until the player comes within `viewDist`; then its mesh is built (one per frame at most),
+ *   and thrown away again once the player is far off. It casts shadows only within `shadowDist`.
  * - Props are low-poly prototypes with baked vertex colours, so one MeshStandardMaterial draws them all.
  * - Ground decals are draped on the terrain AS DRAWN (`sampleRenderedMesh`, ~8 m quads), tessellated
  *   finely, lifted a few cm and drawn with polygonOffset so they never z-fight.
@@ -14,6 +15,7 @@ import * as THREE from "three";
 import type { GlobalTerrainSampler } from "../types";
 import { hudLive } from "../../ui/hud/hudBridge";
 import { dataUrl } from "../../maps";
+import { releaseAfterUpload } from "../releaseGeometry";
 
 export const CELL = 500;
 
@@ -86,20 +88,59 @@ export function gableAt(w: number, d: number, h: number, y0: number, x = 0, z = 
   return g;
 }
 
+/** Floats per loose triangle: 9 position, 3 normal, 3 colour. */
+const TRI = 15;
+
+/** What stands in one cell, for one material. */
 class Bucket {
-  pos: number[] = [];
-  nrm: number[] = [];
-  col: number[] = [];
+  protos: { proto: Proto; matrix: THREE.Matrix4; tint: [number, number, number] }[] = [];
+  tris: number[] | Float32Array = [];
+
+  get vertexCount(): number {
+    let n = (this.tris.length / TRI) * 3;
+    for (const p of this.protos) n += p.proto.pos.length / 3;
+    return n;
+  }
+
+  geometry(): THREE.BufferGeometry {
+    const size = this.vertexCount * 3;
+    const pos = new Float32Array(size);
+    const nrm = new Float32Array(size);
+    const col = new Float32Array(size);
+    const nm = new THREE.Matrix3();
+    const v = new THREE.Vector3();
+    let o = 0;
+    for (const { proto, matrix, tint } of this.protos) {
+      nm.getNormalMatrix(matrix);
+      for (let i = 0; i < proto.pos.length; i += 3, o += 3) {
+        v.set(proto.pos[i], proto.pos[i + 1], proto.pos[i + 2]).applyMatrix4(matrix).toArray(pos, o);
+        v.set(proto.nrm[i], proto.nrm[i + 1], proto.nrm[i + 2]).applyMatrix3(nm).normalize().toArray(nrm, o);
+        for (let k = 0; k < 3; k++) col[o + k] = proto.col[i + k] * tint[k];
+      }
+    }
+    const t = this.tris;
+    for (let i = 0; i < t.length; i += TRI) {
+      for (let k = 0; k < 9; k++, o++) {
+        pos[o] = t[i + k];
+        nrm[o] = t[i + 9 + (k % 3)];
+        col[o] = t[i + 12 + (k % 3)];
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(nrm, 3));
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    g.computeBoundingSphere();
+    g.computeBoundingBox();
+    return g;
+  }
 }
 
 /**
- * Collects triangles per (cell, material slot) and turns them into culled meshes.
+ * Collects props and triangles per (cell, material slot); the cells turn into meshes near the player.
  */
 export class SectorBuilder {
   private buckets = new Map<string, Bucket>();
-  private readonly m = new THREE.Matrix4();
-  private readonly nm = new THREE.Matrix3();
-  private readonly v = new THREE.Vector3();
   private readonly q = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
   private readonly s = new THREE.Vector3();
@@ -124,21 +165,12 @@ export class SectorBuilder {
     this.q.setFromEuler(this.e);
     if (typeof scale === "number") this.s.set(scale, scale, scale);
     else this.s.set(scale[0], scale[1], scale[2]);
-    this.m.compose(this.t, this.q, this.s);
-    this.nm.getNormalMatrix(this.m);
     let tr = 1, tg = 1, tb = 1;
     if (tint !== undefined) {
       this.tint.set(tint);
       tr = this.tint.r; tg = this.tint.g; tb = this.tint.b;
     }
-    const { pos, nrm, col } = proto;
-    for (let i = 0; i < pos.length; i += 3) {
-      this.v.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(this.m);
-      b.pos.push(this.v.x, this.v.y, this.v.z);
-      this.v.set(nrm[i], nrm[i + 1], nrm[i + 2]).applyMatrix3(this.nm).normalize();
-      b.nrm.push(this.v.x, this.v.y, this.v.z);
-      b.col.push(col[i] * tr, col[i + 1] * tg, col[i + 2] * tb);
-    }
+    b.protos.push({ proto, matrix: new THREE.Matrix4().compose(this.t, this.q, this.s), tint: [tr, tg, tb] });
   }
 
   /** Raw triangle (world space), flat-shaded with the given normal or an up normal. */
@@ -158,11 +190,7 @@ export class SectorBuilder {
       const l = Math.hypot(nx, ny, nz) || 1;
       nx /= l; ny /= l; nz /= l;
     }
-    b.pos.push(...a, ...bb, ...c);
-    for (let i = 0; i < 3; i++) {
-      b.nrm.push(nx, ny, nz);
-      b.col.push(color.r, color.g, color.b);
-    }
+    (b.tris as number[]).push(a[0], a[1], a[2], bb[0], bb[1], bb[2], c[0], c[1], c[2], nx, ny, nz, color.r, color.g, color.b);
   }
 
   /** Quad a-b-c-d (counter-clockwise seen from the front). */
@@ -173,35 +201,26 @@ export class SectorBuilder {
 
   get triangleCount(): number {
     let n = 0;
-    for (const b of this.buckets.values()) n += b.pos.length / 9;
+    for (const b of this.buckets.values()) n += b.vertexCount / 3;
     return n;
   }
 
-  /** Build meshes; returns the group plus a culler to call every frame. */
+  /** Returns the group plus the streamer to call every frame. */
   build(name: string, materials: Record<string, { mat: THREE.Material; castShadow?: boolean; viewDist?: number }>, shadowDist = 260): SectorGroup {
     const group = new THREE.Group();
     group.name = `layer:${name}`;
-    const cells: SectorMesh[] = [];
-    for (const [key, b] of this.buckets) {
-      if (b.pos.length === 0) continue;
+    const cells: SectorCell[] = [];
+    for (const [key, bucket] of this.buckets) {
+      if (bucket.vertexCount === 0) continue;
+      bucket.tris = Float32Array.from(bucket.tris); // half the size of the list
       const [slot, cxs, czs] = key.split("|");
       const spec = materials[slot];
       if (!spec) continue;
-      const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(b.pos, 3));
-      g.setAttribute("normal", new THREE.Float32BufferAttribute(b.nrm, 3));
-      g.setAttribute("color", new THREE.Float32BufferAttribute(b.col, 3));
-      g.computeBoundingSphere();
-      g.computeBoundingBox();
-      const mesh = new THREE.Mesh(g, spec.mat);
-      mesh.name = `${name}:${slot}:${cxs}_${czs}`;
-      mesh.receiveShadow = true;
-      mesh.castShadow = false;
-      mesh.matrixAutoUpdate = false;
-      mesh.visible = false;
-      group.add(mesh);
       cells.push({
-        mesh,
+        name: `${name}:${slot}:${cxs}_${czs}`,
+        bucket,
+        mat: spec.mat,
+        mesh: null,
         cx: (Number(cxs) + 0.5) * CELL,
         cz: (Number(czs) + 0.5) * CELL,
         viewDist: spec.viewDist ?? 720,
@@ -213,37 +232,74 @@ export class SectorBuilder {
   }
 }
 
-interface SectorMesh {
-  mesh: THREE.Mesh;
+interface SectorCell {
+  name: string;
+  bucket: Bucket;
+  mat: THREE.Material;
+  mesh: THREE.Mesh | null;
   cx: number;
   cz: number;
   viewDist: number;
   shadow: boolean;
 }
 
+/** A cell is kept this much farther (m) than it is seen, so that turning round does not rebuild it. */
+const KEEP = 300;
+
 export class SectorGroup {
   private lastX = Number.NaN;
   private lastZ = Number.NaN;
-  constructor(public readonly group: THREE.Group, private readonly cells: SectorMesh[], private readonly shadowDist: number) {}
+  /** Cells in view are still waiting for their mesh. */
+  private pending = false;
+  constructor(public readonly group: THREE.Group, private readonly cells: SectorCell[], private readonly shadowDist: number) {}
 
+  /** Number of cells (each is one mesh while it is near). */
   get meshCount(): number {
     return this.cells.length;
   }
 
-  /** Distance from the player to the nearest point of each 500 m cell decides visibility. */
+  /** Distance from the player to the nearest point of each 500 m cell decides what exists and is shown. */
   update(): void {
     const px = hudLive.x;
     const pz = hudLive.z;
-    if (Math.abs(px - this.lastX) < 4 && Math.abs(pz - this.lastZ) < 4) return;
+    if (!this.pending && Math.abs(px - this.lastX) < 4 && Math.abs(pz - this.lastZ) < 4) return;
     this.lastX = px;
     this.lastZ = pz;
+    this.pending = false;
     const h = CELL / 2;
+    let next: SectorCell | null = null;
+    let nextDist = Infinity;
     for (const c of this.cells) {
       const dx = Math.max(0, Math.abs(px - c.cx) - h);
       const dz = Math.max(0, Math.abs(pz - c.cz) - h);
       const d = Math.hypot(dx, dz);
+      if (!c.mesh) {
+        if (d >= c.viewDist) continue;
+        this.pending = true;
+        if (d < nextDist) {
+          next = c;
+          nextDist = d;
+        }
+        continue;
+      }
+      if (d > c.viewDist + KEEP) {
+        this.group.remove(c.mesh);
+        c.mesh.geometry.dispose();
+        c.mesh = null;
+        continue;
+      }
       c.mesh.visible = d < c.viewDist;
       c.mesh.castShadow = c.shadow && d < this.shadowDist;
+    }
+    if (next) {
+      const mesh = new THREE.Mesh(next.bucket.geometry(), next.mat);
+      mesh.name = next.name;
+      mesh.receiveShadow = true;
+      mesh.castShadow = next.shadow && nextDist < this.shadowDist;
+      mesh.matrixAutoUpdate = false;
+      releaseAfterUpload(mesh);
+      this.group.add(mesh);
+      next.mesh = mesh;
     }
   }
 }

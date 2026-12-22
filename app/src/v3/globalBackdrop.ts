@@ -787,6 +787,9 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
 
           float alpha = mix(0.95, 0.76, (1.0 - smoothstep(0.0, 4.0, d)) * (1.0 - totalFoam));
           gl_FragColor = vec4(col, alpha);
+          // Does the output conversion when drawn straight to the screen; nothing when the post passes do it
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
           return;
         }
 
@@ -816,6 +819,9 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
         // Slightly more translucent in crystal-clear shallows
         float alpha = mix(0.94, 0.78, shoreProx * (1.0 - totalFoam));
         gl_FragColor = vec4(col, alpha);
+        // Does the output conversion when drawn straight to the screen; nothing when the post passes do it
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

@@ -17,6 +17,7 @@ Surveyed on 2026-12-14 against `swisstlm3d_2026-02` and the STAC catalogue at
 
 | Dataset | Used for | Script |
 | :--- | :--- | :--- |
+| Habitat map (BAFU / WSL, not swisstopo) | Fields and meadows, garden hedges, single trees | `tlm_layers/fetch_habitat.py`, `bake_fields.py`, `bake_hedges.py`, `extra_trees.py` |
 | swissALTI3D 2 m | Terrain heightmap | `build_v4_zug.py` → `load_raw_4m_dem()` |
 | swissBUILDINGS3D 3.0 | Buildings, roofs | `build_v4_zug.py` → `parse_citygml_chunks` |
 | swissIMAGE 2 m | Roof colour classification | `build_v4_zug.py` |

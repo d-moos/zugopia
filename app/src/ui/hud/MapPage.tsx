@@ -24,6 +24,7 @@ import { getPlaceNames, loadPlaceNames, type NamesData } from "./placeNames";
 import { describeBearing, getTrackedQuest } from "./questSelectors";
 import "./map.css";
 import { MAP } from "../../maps";
+import { IS_TOUCH } from "../../device";
 
 /** screen = basemapPixel * s + (tx, ty), in panel CSS pixels. */
 interface View {
@@ -186,7 +187,8 @@ export const MapPage: React.FC = () => {
     if (needInit.current) {
       needInit.current = false;
       // fitted to the panel height, centred on the player
-      setView(centredOn(hudLive.x, hudLive.z, h / MAP_H, w, h));
+      // (a phone held sideways: to its width, or the map would be a narrow strip)
+      setView(centredOn(hudLive.x, hudLive.z, IS_TOUCH ? Math.max(h / MAP_H, w / MAP_W) : h / MAP_H, w, h));
     } else {
       setView((v) => (v ? clampView(v, w, h) : v));
     }
@@ -258,9 +260,21 @@ export const MapPage: React.FC = () => {
   const drag = useRef<{ id: number; x0: number; y0: number; tx0: number; ty0: number; active: boolean } | null>(null);
   const justDragged = useRef(false);
 
+  /** Fingers on the map (touch only): the second one turns the drag into a pinch. */
+  const fingers = useRef(new Map<number, { x: number; y: number }>());
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || !viewRef.current) return;
     if ((e.target as HTMLElement).closest(".hud-map-ctrl")) return;
+    if (e.pointerType === "touch") {
+      if (e.isPrimary) fingers.current.clear();
+      fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.current.size > 1) {
+        drag.current = null;
+        justDragged.current = true;
+        return;
+      }
+    }
     justDragged.current = false;
     drag.current = {
       id: e.pointerId,
@@ -272,6 +286,17 @@ export const MapPage: React.FC = () => {
     };
   };
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const f = fingers.current.get(e.pointerId);
+    if (f && fingers.current.size === 2) {
+      const other = [...fingers.current].find(([id]) => id !== e.pointerId)![1];
+      const before = Math.hypot(f.x - other.x, f.y - other.y);
+      const after = Math.hypot(e.clientX - other.x, e.clientY - other.y);
+      const r = e.currentTarget.getBoundingClientRect();
+      if (before > 12 && after > 12) {
+        zoomAt(after / before, (e.clientX + other.x) / 2 - r.left, (e.clientY + other.y) / 2 - r.top);
+      }
+    }
+    if (f) fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     const dx = e.clientX - d.x0;
@@ -289,6 +314,7 @@ export const MapPage: React.FC = () => {
     setView((v) => (v ? clampView({ s: v.s, tx: d.tx0 + dx, ty: d.ty0 + dy }, w, h) : v));
   };
   const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    fingers.current.delete(e.pointerId);
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     if (d.active) justDragged.current = true;
@@ -447,7 +473,9 @@ export const MapPage: React.FC = () => {
   );
 
   const panelStyle: React.CSSProperties | undefined =
-    !narrow && rootSize.h > 0 ? { width: Math.max(160, Math.min((rootSize.h * MAP_W) / MAP_H, rootSize.w * 0.58)) } : undefined;
+    !narrow && rootSize.h > 0
+      ? { width: IS_TOUCH ? rootSize.w * 0.56 : Math.max(160, Math.min((rootSize.h * MAP_W) / MAP_H, rootSize.w * 0.58)) }
+      : undefined;
 
   return (
     <div className="hud-map-page" ref={rootRef}>

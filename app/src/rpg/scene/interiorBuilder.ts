@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { touchInput } from "../../v3/touchInput";
 import type { InteriorDef, InteriorProp } from "../schema";
 import { buildArenaInteriorScene } from "./arenaInterior";
 
@@ -333,12 +334,16 @@ export function buildPocketInteriorScene(
       if (keys.has("KeyS") || keys.has("ArrowDown")) mz += 1;
       if (keys.has("KeyA") || keys.has("ArrowLeft")) mx -= 1;
       if (keys.has("KeyD") || keys.has("ArrowRight")) mx += 1;
+      if (mx === 0 && mz === 0) {
+        mx = touchInput.x;
+        mz = touchInput.z;
+      }
 
       if (mx !== 0 || mz !== 0) {
         const len = Math.hypot(mx, mz);
         mx /= len;
         mz /= len;
-        const speed = keys.has("ShiftLeft") || keys.has("ShiftRight") ? 6.8 : 4.6;
+        const speed = keys.has("ShiftLeft") || keys.has("ShiftRight") || touchInput.turbo ? 6.8 : 4.6;
         playerPos.x = Math.max(-halfW, Math.min(halfW, playerPos.x + mx * speed * dt));
         playerPos.z = Math.max(-halfD, Math.min(halfD, playerPos.z + mz * speed * dt));
         playerYaw = Math.atan2(mx, mz);

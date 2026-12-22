@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { touchInput } from "./touchInput";
 import { GlobalTerrainSampler } from "./types";
 import { ChunkManager } from "./chunkManager";
 
@@ -94,9 +95,7 @@ export class ChibiExplorerV3 {
       if (k === "KeyV" && !e.repeat) {
         this.toggleHeli();
       }
-      if (k === "Space" && this.mode !== "boat" && this.mode !== "heli" && this.hopOffset <= 0.01) {
-        this.hopVel = this.mode === "bike" ? 8.5 : 7.4;
-      }
+      if (k === "Space") this.hop();
     });
 
     window.addEventListener("keyup", (e) => {
@@ -114,6 +113,13 @@ export class ChibiExplorerV3 {
     this.inputEnabled = enabled;
     if (!enabled) {
       this.keys.clear();
+    }
+  }
+
+  /** Small jump on foot or by bike. */
+  public hop() {
+    if (this.inputEnabled && this.mode !== "boat" && this.mode !== "heli" && this.hopOffset <= 0.01) {
+      this.hopVel = this.mode === "bike" ? 8.5 : 7.4;
     }
   }
 
@@ -615,11 +621,21 @@ export class ChibiExplorerV3 {
     if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) inputX -= 1;
     if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) inputX += 1;
 
+    // Touch stick: a half pushed stick walks slowly (keys always give full speed)
+    const touch = this.inputEnabled ? touchInput : null;
+    let effort = 1;
+    if (touch && inputX === 0 && inputZ === 0) {
+      inputX = touch.x;
+      inputZ = touch.z;
+      effort = Math.max(0.3, Math.min(1, Math.hypot(inputX, inputZ)));
+    }
+
     const moving = inputX !== 0 || inputZ !== 0;
-    const sprinting = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+    const sprinting = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || !!touch?.turbo;
 
     const speed =
-      this.mode === "heli"
+      effort *
+      (      this.mode === "heli"
         ? sprinting
           ? 165.0
           : 92.0
@@ -633,7 +649,7 @@ export class ChibiExplorerV3 {
           : 55.0
         : sprinting
         ? 19.0
-        : 11.0;
+        : 11.0);
 
     let turnDelta = 0;
     const isBlocked = (x: number, z: number) =>
@@ -722,7 +738,7 @@ export class ChibiExplorerV3 {
       turnDelta = diff;
       this.yaw += diff * Math.min(1, dt * (this.mode === "heli" ? 5.5 : this.mode === "boat" ? 6.5 : this.mode === "bike" ? 11 : 14));
 
-      this.walkCycle += dt * (this.mode === "bike" ? 18 : sprinting ? 16 : 11);
+      this.walkCycle += dt * (this.mode === "bike" ? 18 : sprinting ? 16 : 11) * (0.4 + 0.6 * effort);
       if (this.mode === "bike") {
         this.wheelSpin += totalDist / 0.65;
       }
@@ -744,8 +760,8 @@ export class ChibiExplorerV3 {
     const groundBelow = this.sampler.standY(this.position.x, this.position.z, 0.24);
     if (this.mode === "heli") {
       const climbSpeed = sprinting ? 85.0 : 52.0;
-      if (this.keys.has("Space")) this.heliAlt += climbSpeed * dt;
-      if (this.keys.has("KeyF") || this.keys.has("ControlLeft") || this.keys.has("ControlRight")) {
+      if (this.keys.has("Space") || touch?.up) this.heliAlt += climbSpeed * dt;
+      if (this.keys.has("KeyF") || this.keys.has("ControlLeft") || this.keys.has("ControlRight") || touch?.down) {
         this.heliAlt -= climbSpeed * dt;
       }
       // Keep helicopter safely above terrain/water (even climbing up the Zugerberg!) and below 860m ceiling

@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { useRpgStore } from "../../rpg/core/store";
 import type { LocaleCode } from "../../rpg/schema";
-import { blurAfterClick, hudActions, useHudStore, type QualityPreset, type TextSpeed } from "./hudBridge";
+import { blurAfterClick, hudActions, useHudStore, type QualityPreset, type SoundLevel, type TextSpeed } from "./hudBridge";
 import { MAP } from "../../maps";
+import { IS_TOUCH } from "../../device";
 
 const DATA_LINE = MAP.attribution;
 
@@ -65,7 +66,8 @@ const LOCALES: SegOption<LocaleCode>[] = [
 const QUALITIES: SegOption<QualityPreset>[] = [
   { value: "fast", label: "Fast" },
   { value: "balanced", label: "Balanced" },
-  { value: "ultra", label: "Ultra" },
+  // Ambient occlusion needs more memory than a phone browser has to give
+  ...(IS_TOUCH ? [] : [{ value: "ultra" as const, label: "Ultra" }]),
 ];
 
 const TEXT_SPEEDS: SegOption<TextSpeed>[] = [
@@ -74,7 +76,21 @@ const TEXT_SPEEDS: SegOption<TextSpeed>[] = [
   { value: "instant", label: "Instant" },
 ];
 
+const SOUND_LEVELS: SegOption<SoundLevel>[] = [
+  { value: "off", label: "Off" },
+  { value: "quiet", label: "Quiet" },
+  { value: "normal", label: "Normal" },
+  { value: "loud", label: "Loud" },
+];
+
 /** Keys, then what they do. Shown as a two-column list. */
+const TOUCH_CONTROLS: [string, string][] = [
+  ["Left thumb", "Walk. Push far out to run"],
+  ["Drag", "Look around"],
+  ["Pinch", "Zoom"],
+  ["Tap the small map", "Open the map"],
+];
+
 const CONTROLS: { keys: string[]; label: string }[] = [
   { keys: ["W", "A", "S", "D"], label: "Move" },
   { keys: ["E"], label: "Interact, or rotate the camera right when nobody is nearby" },
@@ -163,6 +179,7 @@ export const SettingsPage: React.FC = () => {
   const tiltShift = useHudStore((s) => s.tiltShift);
   const transitMarkers = useHudStore((s) => s.transitMarkers);
   const textSpeed = useHudStore((s) => s.textSpeed);
+  const sound = useHudStore((s) => s.sound);
   const fullscreen = useHudStore((s) => s.fullscreen);
   const tiltInactive = quality === "fast";
 
@@ -175,13 +192,22 @@ export const SettingsPage: React.FC = () => {
           <Seg label="Language" value={locale} options={LOCALES} onChange={(v) => useRpgStore.getState().setLocale(v)} />
         </Row>
 
+        <Row label="Sound">
+          <Seg
+            label="Sound"
+            value={sound}
+            options={SOUND_LEVELS}
+            onChange={(v) => useHudStore.getState().set({ sound: v })}
+          />
+        </Row>
+
         <Row label="Graphics">
           <Seg label="Graphics" value={quality} options={QUALITIES} onChange={(v) => hudActions.setQuality(v)} />
         </Row>
 
-        <Row label="Tilt-shift camera" hint={tiltInactive ? "No effect on the Fast preset." : undefined}>
+        <Row label="Miniature blur" hint={tiltInactive ? "No effect on the Fast preset." : "Blurs the top and bottom of the picture."}>
           <Seg
-            label="Tilt-shift camera"
+            label="Miniature blur"
             value={tiltShift ? "on" : "off"}
             options={ON_OFF}
             muted={tiltInactive}
@@ -207,16 +233,19 @@ export const SettingsPage: React.FC = () => {
           />
         </Row>
 
-        <Row label="Fullscreen" hint="Hold Esc to leave fullscreen.">
-          <Seg
-            label="Fullscreen"
-            value={fullscreen ? "on" : "off"}
-            options={ON_OFF}
-            onChange={(v) => {
-              if ((v === "on") !== useHudStore.getState().fullscreen) hudActions.toggleFullscreen();
-            }}
-          />
-        </Row>
+        {/* An iPhone has no fullscreen for web pages: there the game is put on the home screen instead */}
+        {document.fullscreenEnabled && (
+          <Row label="Fullscreen" hint={IS_TOUCH ? undefined : "Hold Esc to leave fullscreen."}>
+            <Seg
+              label="Fullscreen"
+              value={fullscreen ? "on" : "off"}
+              options={ON_OFF}
+              onChange={(v) => {
+                if ((v === "on") !== useHudStore.getState().fullscreen) hudActions.toggleFullscreen();
+              }}
+            />
+          </Row>
+        )}
 
         <SaveButtons />
       </div>
@@ -225,7 +254,14 @@ export const SettingsPage: React.FC = () => {
         <section className="hud-card hud-set-card">
           <h3 className="hud-set-cardtitle">Controls</h3>
           <ul className="hud-set-controls">
-            {CONTROLS.map((c) => (
+            {IS_TOUCH && TOUCH_CONTROLS.map(([what, does]) => (
+              <li key={what}>
+                <span>
+                  <b>{what}:</b> {does}
+                </span>
+              </li>
+            ))}
+            {(IS_TOUCH ? [] : CONTROLS).map((c) => (
               <li key={c.label}>
                 <span className="hud-set-keys">
                   {c.keys.map((k) => (

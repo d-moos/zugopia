@@ -19,12 +19,19 @@ import {
   injectLitWindows,
   RoofSlice,
 } from "./buildingDetails";
-import { buildChunkTrees, createTreeLibrary, TreeLibrary } from "./foliage";
+import { buildChunkTrees, ChunkCrown, createTreeLibrary, TreeLibrary } from "./foliage";
 import { FootprintIndex } from "./footprintIndex";
 import { applyOcclusionCutout, NO_BUILDING } from "./occlusionCutout";
 import { TlmSpatialIndex } from "./tlmSpatial";
 import { applyGroundMaterial, loadGroundDetail } from "./groundMaterial";
 import { dataUrl } from "../maps";
+import { hudLive } from "../ui/hud/hudBridge";
+import { BUDGET } from "../device";
+import { releaseAfterUpload } from "./releaseGeometry";
+
+/** Chunk centre to player (m) and camera distance (m) beyond which trees get their simple crowns. */
+const FAR_TREES = BUDGET.farTrees;
+const FAR_TREES_ZOOM = BUDGET.farTreesZoom;
 
 interface LoadedChunk {
   key: string;
@@ -41,7 +48,9 @@ interface LoadedChunk {
   footprints: FootprintIndex | null;
   /** 3 floats per visible tree trunk: x, z, radius */
   treeColliders: Float32Array;
-  grassMask: Uint8Array | null; // 64x64 cadastral grass mask for strict 3D grass placement!
+  crowns: ChunkCrown[];
+  /** 64x64 cadastral grass mask for the 3D grass: 0 = no grass, else 1 + field code (bake_fields.py, 0 = plain) */
+  grassMask: Uint8Array | null;
   disposables: (THREE.BufferGeometry | THREE.Texture | THREE.Material)[];
 }
 
@@ -297,6 +306,12 @@ export class ChunkManager {
     }
   }
 
+  /** Simple crowns where a tree is a few pixels high: in distant chunks, or everywhere when zoomed out. */
+  private setTreeDetail(crowns: ChunkCrown[], dist: number) {
+    const far = dist > FAR_TREES || hudLive.camDistance > FAR_TREES_ZOOM;
+    for (const c of crowns) c.mesh.geometry = far ? c.far : c.near;
+  }
+
   public update(px: number, pz: number) {
     const cs = this.manifest.meta.chunkSize;
     const pcx = Math.floor(px / cs);
@@ -307,18 +322,19 @@ export class ChunkManager {
       const centerX = (ch.cx + 0.5) * cs;
       const centerZ = (ch.cz + 0.5) * cs;
       const dist = Math.hypot(centerX - px, centerZ - pz);
-      // Only show micro windows/shutters/doors within 580m, and only cast directional shadows within 450m!
-      ch.detailGroup.visible = dist < 580;
-      const castShad = dist < 450;
+      // Only show micro windows/shutters/doors and cast directional shadows near the player (580 / 450 m; less on a phone)
+      ch.detailGroup.visible = dist < BUDGET.details;
+      const castShad = dist < BUDGET.shadows;
       for (const sc of ch.shadowCasters) sc.castShadow = castShad;
+      this.setTreeDetail(ch.crowns, dist);
     }
 
     if (pKey === this.lastPlayerChunkKey && this.loaded.size > 0) return;
     this.lastPlayerChunkKey = pKey;
 
     // Tight budgeted streaming radius for 500m chunks (~12-15 active chunks -> crisp >1km visibility & fast FPS!)
-    const LOAD_RADIUS = 1050;
-    const EVICT_RADIUS = 1380;
+    const LOAD_RADIUS = BUDGET.load;
+    const EVICT_RADIUS = BUDGET.evict;
 
     for (const [key, ch] of this.loaded.entries()) {
       const centerX = (ch.cx + 0.5) * cs;
@@ -449,12 +465,19 @@ export class ChunkManager {
       // Extract 64x64 grass channel mask once for strict 3D grass placement!
       const img = tex.image as HTMLImageElement;
       if (img) {
-        this.maskCtx.drawImage(img, 0, 0, 64, 64);
-        const rgba = this.maskCtx.getImageData(0, 0, 64, 64).data;
+        // "copy": the splat's alpha is data (field codes), nothing of the last chunk may shine through
+        const ctx = this.maskCtx;
+        ctx.globalCompositeOperation = "copy";
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(img, 0, 0, 64, 64);
+        const rgba = ctx.getImageData(0, 0, 64, 64).data;
+        ctx.imageSmoothingEnabled = false; // codes must not be blended
+        ctx.drawImage(img, 0, 0, 64, 64);
+        const codes = ctx.getImageData(0, 0, 64, 64).data;
         const mask = new Uint8Array(64 * 64);
         for (let i = 0; i < 64 * 64; i++) {
           // Green channel (grass) dominates over Road(R) & Paved(B)
-          mask[i] = rgba[i * 4 + 1] > 145 ? 1 : 0;
+          mask[i] = rgba[i * 4 + 1] > 145 ? 256 - codes[i * 4 + 3] : 0;
         }
         onGrassMaskReady(mask);
         this.onChunkGroundLoaded?.();
@@ -514,6 +537,7 @@ export class ChunkManager {
         colliderEdges: new Float32Array(0),
         footprints: null,
         treeColliders: new Float32Array(0),
+        crowns: [],
         grassMask: null,
         disposables,
       };
@@ -726,20 +750,23 @@ export class ChunkManager {
       ptr += treeCount * 5;
       const trees = buildChunkTrees(treeSlice, this.sampler, this.treeLibrary);
       chunkObj.treeColliders = trees.colliders;
+      chunkObj.crowns = trees.crowns;
       if (trees.trunks) root.add(trees.trunks);
       for (const crown of trees.crowns) {
-        shadowCasters.push(crown);
-        root.add(crown);
+        shadowCasters.push(crown.mesh);
+        root.add(crown.mesh);
       }
 
       const dist = Math.hypot((meta.cx + 0.5) * cs - px, (meta.cz + 0.5) * cs - pz);
       detailGroup.visible = dist < 580;
       const castShad = dist < 450;
       for (const sc of shadowCasters) sc.castShadow = castShad;
+      this.setTreeDetail(chunkObj.crowns, dist);
       detailGroup.children.forEach((child) => {
         if (child instanceof THREE.InstancedMesh) child.computeBoundingSphere();
       });
       root.add(detailGroup);
+      releaseAfterUpload(root);
       this.group.add(root);
 
       this.loaded.set(key, chunkObj);
@@ -807,17 +834,24 @@ export class ChunkManager {
     return r >= 0 ? { x: fp.centreX(r), z: fp.centreZ(r) } : null;
   }
 
-  /** Strict O(1) cadastral + TLM grass check — ensures 3D grass tufts NEVER sprout on roads, cobblestones, courts, or pools! */
-  public isGrassAt(x: number, z: number): boolean {
+  /**
+   * Strict O(1) cadastral + TLM grass check: the field code of the grass at (x, z) (kinds in bake_fields.py,
+   * 0 = plain grass), or -1 where no grass may sprout (roads, paving, courts, pools, chunks not loaded).
+   */
+  public grassFieldAt(x: number, z: number): number {
     const cs = this.manifest.meta.chunkSize;
     const cx = Math.floor(x / cs);
     const cz = Math.floor(z / cs);
     const ch = this.loaded.get(`${cx}_${cz}`);
-    if (!ch || !ch.grassMask) return false;
+    if (!ch || !ch.grassMask) return -1;
     const u = Math.max(0, Math.min(63, Math.floor(((x - cx * cs) / cs) * 64)));
     const v = Math.max(0, Math.min(63, Math.floor(((z - cz * cs) / cs) * 64)));
-    if (ch.grassMask[v * 64 + u] !== 1) return false;
-    return !this.tlm.blocksGrass(x, z);
+    const m = ch.grassMask[v * 64 + u];
+    return m === 0 || this.tlm.blocksGrass(x, z) ? -1 : m - 1;
+  }
+
+  public isGrassAt(x: number, z: number): boolean {
+    return this.grassFieldAt(x, z) >= 0;
   }
 
   /**

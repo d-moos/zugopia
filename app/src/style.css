@@ -13,6 +13,13 @@ body,
   font-family: "Nunito", "Segoe UI", system-ui, -apple-system, sans-serif;
   background: #9ad8f5;
   user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: none;
+}
+
+#canvas-container {
+  position: fixed;
+  inset: 0;
 }
 
 #canvas-container canvas {
@@ -42,6 +49,7 @@ body,
   border: 3px solid #ffffff;
   border-radius: 26px;
   padding: 28px 36px;
+  margin: 0 16px;
   text-align: center;
   box-shadow: 0 18px 40px rgba(40, 80, 120, 0.16);
 }

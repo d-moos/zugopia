@@ -1,8 +1,8 @@
 """
-Counts for the swissTLM3D single-tree merge, without running the build.
+Counts for the single-tree merge (swissTLM3D + habitat map), without running the build.
 
 Existing trees are read from the CURRENT chunk files chunks/b_*.bin of the map's output folder (a snapshot:
-another session may be rewriting them); ground height from its terrain_height_4m.bin. The map comes from
+another session may be rewriting them), less the trees the last build's merge put there; ground height from its terrain_height_4m.bin. The map comes from
 region.py (--region <id>).
 
     python data_pipeline\\tlm_layers\\report_extra_trees.py [--region <id>] [--force-prepare]
@@ -36,6 +36,20 @@ def load_chunk_trees():
         t = np.frombuffer(raw, dtype="<f4", count=n * 5, offset=off).reshape(-1, 5)
         assert set(np.unique(t[:, 4]).tolist()) <= set(map(float, et.RENDER_H_PER_S)), path
         out[(cx, cz)] = [tuple(map(float, r)) for r in t]
+    return out
+
+
+def without_merged(chunks):
+    """The chunk trees without those of the last merge: they stand last, exactly on a prepared point."""
+    p = et.prepare(verbose=False)
+    pts = {(float(np.float32(round(float(a), 2))), float(np.float32(round(float(b), 2))))
+           for xs, zs in (("x", "z"), ("hab_x", "hab_z")) for a, b in zip(p[xs], p[zs])}
+    out = {}
+    for ck, lst in chunks.items():
+        n = len(lst)
+        while n and (lst[n - 1][0], lst[n - 1][2]) in pts:
+            n -= 1
+        out[ck] = lst[:n]
     return out
 
 
@@ -112,24 +126,27 @@ def main():
     args = ap.parse_args()
     et.prepare(force=args.force_prepare)
 
-    existing = load_chunk_trees()
+    chunks = load_chunk_trees()
+    existing = without_merged(chunks)
     sample_h = make_sample_h()
     n_exist = sum(len(v) for v in existing.values())
-    print(f"existing trees in chunk files: {n_exist} in {len(existing)} chunks")
+    print(f"existing trees in chunk files: {n_exist} in {len(existing)} chunks (+ {sum(map(len, chunks.values())) - n_exist} merged by the last build, left out)")
     print("areas (extra_trees.area_of): " + " ".join((et.area_of.__doc__ or "").split()))
 
     for label, kw in (("uncapped", {"cap_ratio": None}), ("capped (default)", {})):
         st = {}
         extra = et.load_extra_trees(existing, sample_h, stats=st, **kw)
-        print(f"\n== TLM single trees, {label} ==")
-        print(f"  TLM points in world: {len(et._load_prepared()['x'])}; kept {st['kept']}; drops {st['drops']}")
+        p = et.prepare(verbose=False)
+        print(f"\n== single trees, {label} ==")
+        print(f"  TLM points in world: {len(p['x'])}; kept {st['kept'] - st['habitat_kept']}; drops {st['drops']}")
+        print(f"  habitat points in world: {len(p['hab_x'])}; kept {st['habitat_kept']}; drops {st['habitat_drops']}")
         by = defaultdict(Counter)
         for x, y, z, h, reason in st["records"]:
             yy = y if not math.isnan(y) else sample_h(x, z)
             by[et.area_of(x, yy, z)][reason] += 1
-        print(f"  {'area':10s} " + " ".join(f"{r:>10s}" for r in ("new", "duplicate", "forest", "felled", "wall", "building", "road/rail", "water/lake", "spawn", "cap")))
+        print(f"  {'area':10s} " + " ".join(f"{r:>10s}" for r in ("new", "duplicate", "forest", "felled", "wall", "building", "road/rail", "water/lake", "spawn", "small", "cap")))
         for area in sorted(by):  # whatever extra_trees.area_of() names (Zug: City, Oberwil, Schoenegg, Zugerberg)
-            print(f"  {area:10s} " + " ".join(f"{by[area][r]:10d}" for r in ("new", "duplicate", "forest", "felled", "wall", "building", "road/rail", "water/lake", "spawn", "cap")))
+            print(f"  {area:10s} " + " ".join(f"{by[area][r]:10d}" for r in ("new", "duplicate", "forest", "felled", "wall", "building", "road/rail", "water/lake", "spawn", "small", "cap")))
         flags = Counter(t[4] for v in extra.values() for t in v)
         hs = np.concatenate([np.array(v) for v in st["heights"].values()]) if st["heights"] else np.zeros(0)
         print("  tree codes: " + ", ".join(f"{int(c)}: {n}" for c, n in sorted(flags.items())))

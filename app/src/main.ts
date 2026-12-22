@@ -27,6 +27,11 @@ import { DISCOVER_RADIUS, LANDMARKS, nearestLandmark } from "./ui/hud/landmarks"
 import { usePinStore } from "./ui/hud/pinStore";
 import { kindOfHit, PinMarker, pickWorld } from "./v3/pinPicker";
 import { dataUrl, MAP } from "./maps";
+import { GameAudio } from "./audio";
+import { BUDGET, IS_TOUCH } from "./device";
+import { installTouchInput } from "./v3/touchInput";
+import { releaseAfterUpload } from "./v3/releaseGeometry";
+import { AdaptiveResolution } from "./postfx/adaptiveResolution";
 
 declare global {
   interface Window {
@@ -95,7 +100,10 @@ async function init() {
   scene.environment = createDioramaEnvironment(renderer);
   scene.environmentIntensity = 0.72;
 
-  const camera = new THREE.PerspectiveCamera(30, window.innerWidth / window.innerHeight, 1.5, 14000);
+  // A phone held upright would only see a narrow strip: open the view angle with the shape of the screen
+  const fovFor = (aspect: number) => (IS_TOUCH && aspect < 1 ? 30 + (1 - aspect) * 26 : 30);
+  const startAspect = window.innerWidth / window.innerHeight;
+  const camera = new THREE.PerspectiveCamera(fovFor(startAspect), startAspect, 1.5, 14000);
 
   // Lighting tuned to pair with N8AO + Sky IBL
   const hemiLight = new THREE.HemisphereLight("#e2f6ff", "#9cd173", 0.95);
@@ -104,7 +112,7 @@ async function init() {
   const sunLight = new THREE.DirectionalLight("#fff6df", 2.05);
   sunLight.position.set(140, 220, 120);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(BUDGET.shadowMap, BUDGET.shadowMap);
   sunLight.shadow.camera.near = 20;
   sunLight.shadow.camera.far = 950;
   const d = 140;
@@ -187,6 +195,11 @@ async function init() {
   chunkManager.update(player.position.x, player.position.z);
   groundCover.update(player.position.x, player.position.z);
 
+  // 10. Sound (all synthesised; silent and unbuilt until the first click or key press)
+  const audio = new GameAudio({ player, sampler, chunkManager, manifest, transit: transit.group });
+
+  for (const g of [backdrop.group, transit.group, props.group, heroZone.group]) releaseAfterUpload(g);
+
   // Names reported by the feedback pin tool (chunk meshes name themselves)
   backdrop.group.name = "backdrop";
   transit.group.name = "transit";
@@ -198,9 +211,18 @@ async function init() {
 
   // Budgeted 3-Tier Quality PostFX Composer
   const composer = new DioramaComposer(renderer, scene, camera, window.innerWidth, window.innerHeight);
+  composer.setTiltShift(useHudStore.getState().tiltShift);
 
   // Pocket Interior Scene State
   let activeInterior: BuiltInteriorScene | null = null;
+  /** Rooms are framed for a wide screen: on an upright phone, open the view so the side walls stay in it. */
+  const fitInteriorCamera = (cam: THREE.PerspectiveCamera) => {
+    cam.userData.fov ??= cam.fov;
+    cam.aspect = window.innerWidth / window.innerHeight;
+    const half = Math.tan(THREE.MathUtils.degToRad(cam.userData.fov / 2));
+    cam.fov = IS_TOUCH && cam.aspect < 1 ? Math.min(64, THREE.MathUtils.radToDeg(2 * Math.atan(half / cam.aspect))) : cam.userData.fov;
+    cam.updateProjectionMatrix();
+  };
   const openInteriorScene = (interiorId: string) => {
     const def = bundle.interiors.find((i) => i.id === interiorId);
     if (!def) return;
@@ -209,6 +231,7 @@ async function init() {
       activeInterior = null;
     }
     activeInterior = buildPocketInteriorScene(def, window.innerWidth / window.innerHeight);
+    fitInteriorCamera(activeInterior.camera);
     entityManager.populateInteriorNpcs(interiorId, activeInterior.npcContainer);
   };
   const closeInteriorScene = () => {
@@ -251,6 +274,7 @@ async function init() {
   let lastMouseX = 0;
   renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
   renderer.domElement.addEventListener("pointerdown", (e) => {
+    if (IS_TOUCH && e.pointerType === "touch") return; // v3/touchInput.ts
     if (useRpgStore.getState().mode !== "EXPLORE" || activeInterior) return;
     if (e.button === 0 || e.button === 2) {
       dragging = true;
@@ -264,7 +288,7 @@ async function init() {
     }
   });
   window.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
+    if (!dragging || e.pointerId !== dragPointerId) return;
     const dx = e.clientX - lastMouseX;
     lastMouseX = e.clientX;
     camYaw -= dx * 0.0065;
@@ -303,6 +327,33 @@ async function init() {
     },
     { passive: false }
   );
+
+  if (IS_TOUCH) {
+    installTouchInput(renderer.domElement, {
+      canPlay: () => useRpgStore.getState().mode === "EXPLORE",
+      onLook: (dx) => {
+        if (!activeInterior) camYaw -= dx * 0.0075;
+      },
+      onZoom: (factor) => {
+        if (!activeInterior) targetDistance = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetDistance * factor));
+      },
+    });
+    // Phones close background tabs without asking: keep the progress whenever the game is left.
+    // Not out on the lake, where a new start would find no ground to stand on.
+    document.addEventListener("visibilitychange", () => {
+      const overLake = player.mode === "boat" || sampler.isLakeAt(player.position.x, player.position.z);
+      if (document.hidden && !overLake && !usedDeepLink) useRpgStore.getState().saveToLocalStorage(true);
+    });
+  }
+
+  // Too little graphics memory (or a long pause) can make the browser drop the 3D picture for good
+  renderer.domElement.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    if (loadingTitle) loadingTitle.textContent = "The 3D view was stopped";
+    loadingStatus.textContent = "The device ran short of graphics memory. Tap to reload.";
+    loadingScreen.classList.remove("hidden");
+    loadingScreen.addEventListener("click", () => window.location.reload(), { once: true });
+  });
 
   // Feedback pin: a click (not a drag) in pin mode picks what is under the pointer
   let downX = 0;
@@ -372,6 +423,7 @@ async function init() {
     toggleBike: () => player.toggleBike(),
     toggleBoat: () => player.toggleBoat(),
     toggleHeli: () => player.toggleHeli(),
+    hop: () => player.hop(),
     setQuality: (preset: QualityPreset) => {
       composer.setQuality(preset);
       hud.set({ quality: preset });
@@ -478,21 +530,24 @@ async function init() {
     },
   };
 
-  window.addEventListener("resize", () => {
+  const onResize = () => {
     const aspect = window.innerWidth / window.innerHeight;
     camera.aspect = aspect;
+    camera.fov = fovFor(aspect);
     camera.updateProjectionMatrix();
-    if (activeInterior) {
-      activeInterior.camera.aspect = aspect;
-      activeInterior.camera.updateProjectionMatrix();
-    }
+    if (activeInterior) fitInteriorCamera(activeInterior.camera);
     renderer.setSize(window.innerWidth, window.innerHeight);
     composer.setSize(window.innerWidth, window.innerHeight);
-  });
+  };
+  window.addEventListener("resize", onResize);
+  // Turning an iPhone reports the new size late, and hiding the address bar may report none at all
+  if (IS_TOUCH) new ResizeObserver(onResize).observe(container);
 
   loadingScreen.classList.add("hidden");
   // Dev server only: a handle for measuring what the scene holds (memory, draw calls) from the console
-  if (import.meta.env.DEV) (window as unknown as { __zugopia: unknown }).__zugopia = { scene, renderer, camera, sampler, manifest };
+  if (import.meta.env.DEV) (window as unknown as { __zugopia: unknown }).__zugopia = { scene, renderer, camera, sampler, manifest, audio };
+
+  const adaptive = IS_TOUCH ? new AdaptiveResolution((scale) => composer.setResolutionScale(scale)) : null;
 
   const clock = new THREE.Clock();
   let uiTimer = 0;
@@ -524,6 +579,7 @@ async function init() {
         activeInterior.playerPos.z,
         activeInterior.exitPos
       );
+      audio.frame(dt, activeInterior);
 
       if (fpsAccum >= 0.45) {
         latestFps = Math.round(fpsFrames / fpsAccum);
@@ -624,6 +680,7 @@ async function init() {
     hudLive.camYaw = camYaw;
     hudLive.camDistance = camDistance;
     hudLive.heading = player.heading;
+    audio.frame(dt, null);
 
     const shadowHalf = Math.max(95, Math.min(340, camDistance * 1.35));
     if (Math.abs(sunLight.shadow.camera.right - shadowHalf) > 10) {
@@ -692,6 +749,7 @@ async function init() {
       }
     }
 
+    adaptive?.frame(rawDt);
     renderer.info.reset();
     composer.render();
   }

@@ -32,6 +32,8 @@ DEPENDENTS = [
     "tlm_layers/build_names.py",             # needs terrain_height_4m.bin
     "tlm_layers/bake_lake_bathymetry.py",    # needs terrain_height_4m.bin
     "tlm_layers/bake_ground_detail.py",      # needs the t_*.png splat maps
+    "tlm_layers/bake_fields.py",             # adds the field codes to the t_*.png alpha; needs chunks (buildings)
+    "tlm_layers/bake_hedges.py",             # needs chunks (buildings, trees), splat, manifest
     "tlm_layers/bake_cafes.py",              # needs the d_*.png carriageway distance from the bake above
     "bake_ui_map.py",
     "verify_colliders.py",

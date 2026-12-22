@@ -13,6 +13,7 @@ import { MAP } from "../../maps";
 export type TravelMode = "walk" | "bike" | "boat" | "heli";
 export type QualityPreset = "fast" | "balanced" | "ultra";
 export type TextSpeed = "slow" | "normal" | "instant";
+export type SoundLevel = "off" | "quiet" | "normal" | "loud";
 
 export interface HudNearestStop {
   name: string;
@@ -38,18 +39,35 @@ export interface HudEngineState {
   fullscreen: boolean;
   /** Player preference, persisted in localStorage by this store. */
   textSpeed: TextSpeed;
+  /** Player preference, persisted like textSpeed. app/src/audio listens to it. */
+  sound: SoundLevel;
   set: (patch: Partial<Omit<HudEngineState, "set">>) => void;
 }
 
 const PREFS_KEY = "zugopia_hud_prefs_v1";
 
-function loadPrefs(): { textSpeed?: TextSpeed } {
-  try {
-    return JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
+interface HudPrefs {
+  textSpeed: TextSpeed;
+  sound: SoundLevel;
+  tiltShift: boolean;
 }
+
+function loadPrefs(): HudPrefs {
+  let saved: Partial<HudPrefs> | null = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
+  } catch {
+    // Ignore: defaults
+  }
+  const sound = saved?.sound;
+  return {
+    textSpeed: saved?.textSpeed ?? "normal",
+    sound: sound === "off" || sound === "quiet" || sound === "loud" ? sound : "normal",
+    tiltShift: saved?.tiltShift === true,
+  };
+}
+
+const prefs = loadPrefs();
 
 export const useHudStore = create<HudEngineState>((set, get) => ({
   locationName: "Seepromenade",
@@ -60,15 +78,17 @@ export const useHudStore = create<HudEngineState>((set, get) => ({
   nearestStop: null,
   perf: { fps: 60, trisK: 0, calls: 0 },
   quality: "balanced",
-  tiltShift: true,
+  tiltShift: prefs.tiltShift,
   transitMarkers: true,
   fullscreen: false,
-  textSpeed: loadPrefs().textSpeed ?? "normal",
+  textSpeed: prefs.textSpeed,
+  sound: prefs.sound,
   set: (patch) => {
     set(patch);
-    if (patch.textSpeed) {
+    if (patch.textSpeed || patch.sound || patch.tiltShift !== undefined) {
       try {
-        localStorage.setItem(PREFS_KEY, JSON.stringify({ textSpeed: get().textSpeed }));
+        const { textSpeed, sound, tiltShift } = get();
+        localStorage.setItem(PREFS_KEY, JSON.stringify({ textSpeed, sound, tiltShift } satisfies HudPrefs));
       } catch {
         // Ignore
       }
@@ -92,6 +112,7 @@ export interface HudActions {
   toggleBike: () => void;
   toggleBoat: () => void;
   toggleHeli: () => void;
+  hop: () => void;
   setQuality: (q: QualityPreset) => void;
   setTiltShift: (on: boolean) => void;
   setTransitMarkers: (on: boolean) => void;
@@ -107,6 +128,7 @@ export const hudActions: HudActions = {
   toggleBike: noop,
   toggleBoat: noop,
   toggleHeli: noop,
+  hop: noop,
   setQuality: noop,
   setTiltShift: noop,
   setTransitMarkers: noop,

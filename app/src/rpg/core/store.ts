@@ -136,7 +136,8 @@ export interface RpgState {
   exitInterior: () => void;
 
   hydrateScenario: (scenario: ScenarioDef) => void;
-  saveToLocalStorage: () => boolean;
+  /** quiet: no "Progress saved" message (automatic saves). */
+  saveToLocalStorage: (quiet?: boolean) => boolean;
   loadFromLocalStorage: () => boolean;
   resetNewGame: () => void;
 }
@@ -614,7 +615,7 @@ export const useRpgStore = create<RpgState>((set, get) => ({
     rpgEvents.emit("scenario_loaded", { scenarioId: scenario.id });
   },
 
-  saveToLocalStorage: () => {
+  saveToLocalStorage: (quiet = false) => {
     try {
       const s = get();
       const payload: RpgSaveData = {
@@ -634,7 +635,7 @@ export const useRpgStore = create<RpgState>((set, get) => ({
         discoveredLandmarks: s.discoveredLandmarks,
       };
       localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
-      get().pushToast("💾", "Progress saved");
+      if (!quiet) get().pushToast("💾", "Progress saved");
       return true;
     } catch {
       return false;

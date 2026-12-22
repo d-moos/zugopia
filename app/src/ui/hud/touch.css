@@ -1,0 +1,215 @@
+/* Phone / tablet layout. Everything hangs on .hud-touch (set in RpgHud from device.ts), never on the
+   width alone: the 640 px rules of the other files belong to the Studio preview, and a phone held
+   sideways is wider than that. */
+
+.hud-root.hud-touch {
+  /* The root ends at the notch and the home bar, so every child stays clear of them */
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overflow: visible;
+  --hud-edge: 10px;
+  --hud-radar-size: 92px;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+/* Dark layers still cover the whole screen, notch included */
+.hud-touch .hud-book-backdrop { inset: -80px; }
+.hud-touch .hud-dlg-bar { left: -80px; right: -80px; height: calc(var(--hud-dlg-bar) + 60px); }
+.hud-touch .hud-dlg-bar--top { top: -60px; }
+.hud-touch .hud-dlg-bar--bottom { bottom: -60px; }
+
+/* No keyboard, no key caps */
+.hud-touch .hud-key,
+.hud-touch .hud-ex-vhint { display: none; }
+
+/* ---- stick and buttons ---- */
+.hud-touch-layer { position: absolute; inset: 0; z-index: 9; pointer-events: none; }
+
+.hud-touch-stick {
+  position: absolute;
+  left: 82px;
+  top: calc(100% - 96px);
+  width: 104px;
+  height: 104px;
+  margin: -52px 0 0 -52px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.75);
+  background: rgba(59, 42, 30, 0.18);
+  display: grid;
+  place-items: center;
+  opacity: 0.55;
+}
+.hud-touch-stick-on { opacity: 1; }
+.hud-touch-stick-turbo { border-color: var(--hud-gold); background: rgba(242, 182, 50, 0.3); }
+.hud-touch-knob {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--hud-paper);
+  border: 3px solid var(--hud-ink);
+}
+
+.hud-touch-actions {
+  position: absolute;
+  right: 12px;
+  bottom: 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.hud-panel.hud-touch-btn {
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 17px var(--hud-display);
+  pointer-events: auto;
+  touch-action: none;
+}
+.hud-panel.hud-touch-btn:active { transform: translateY(2px); background: var(--hud-gold); color: var(--hud-on-gold); }
+
+/* ---- explore HUD ---- */
+.hud-touch .hud-panel.hud-ex-loc {
+  left: var(--hud-edge);
+  top: 8px;
+  gap: 7px;
+  max-width: calc(100% - 134px);
+  padding: 4px 13px 4px 4px;
+  border-width: 2.5px;
+}
+.hud-touch .hud-ex-badge { width: 32px; height: 32px; border-width: 2.5px; }
+.hud-touch .hud-ex-badge svg { width: 19px; height: 19px; }
+.hud-touch .hud-ex-loc-name { font-size: 15.5px; }
+.hud-touch .hud-ex-loc-sub { font-size: 11.5px; }
+.hud-touch .hud-btn.hud-ex-exit { padding: 6px 15px; font-size: 14px; }
+
+.hud-touch .hud-panel.hud-ex-maps { left: var(--hud-edge); top: 60px; border-width: 2.5px; }
+.hud-touch .hud-ex-map { font-size: 13px; padding: 7px 11px; }
+
+.hud-touch .hud-radar { display: block; top: 12px; right: var(--hud-edge); }
+.hud-touch .hud-radar-disc { border-width: 3px; }
+.hud-touch .hud-radar-place { display: none; }
+
+/* Journal and Menu; the map opens from the radar */
+.hud-touch .hud-ex-hints {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 7px;
+  top: 114px;
+  right: var(--hud-edge);
+  bottom: auto;
+  width: 92px;
+}
+.hud-touch .hud-ex-hints.hud-hidden { transform: translateX(60px); }
+.hud-touch .hud-ex-hint {
+  justify-content: center;
+  min-height: 36px;
+  border: 2.5px solid var(--hud-ink);
+  border-radius: 999px;
+  background: var(--hud-paper);
+  color: var(--hud-ink);
+  font-size: 13.5px;
+  text-shadow: none;
+}
+.hud-touch .hud-ex-hint:first-child { display: none; }
+
+.hud-touch .hud-ex-tracker-slot {
+  display: block;
+  left: var(--hud-edge);
+  right: auto;
+  top: 108px;
+  width: min(232px, calc(100% - 126px));
+}
+.hud-touch .hud-ex-tracker-slot.hud-ex-indoor { top: 62px; }
+.hud-touch .hud-ex-tracker-slot.hud-hidden { transform: translateX(-60px); }
+.hud-touch .hud-panel.hud-ex-tracker { padding: 7px 12px 8px; border-width: 2.5px; }
+.hud-touch .hud-ex-tracker-title { font-size: 15px; margin-bottom: 3px; }
+.hud-touch .hud-ex-obj { font-size: 12.5px; }
+
+/* Vehicles: a column over the jump button. Money and bag are in the journal. */
+.hud-touch .hud-ex-row {
+  display: flex;
+  flex-direction: column-reverse;
+  left: auto;
+  right: 19px;
+  bottom: 122px;
+  gap: 11px;
+}
+.hud-touch .hud-ex-row:has(.hud-ex-slot[aria-label="Helicopter"][aria-pressed="true"]) { bottom: 206px; }
+.hud-touch .hud-ex-chf,
+.hud-touch .hud-ex-item { display: none; }
+
+.hud-touch .hud-ex-area { display: block; top: 30%; }
+.hud-touch .hud-ex-area-title { font-size: clamp(30px, 8vmin, 46px); }
+
+.hud-touch .hud-ex-prompt-slot { bottom: 172px; padding: 0 96px 0 10px; }
+.hud-touch .hud-panel.hud-ex-prompt { min-height: 48px; padding: 8px 20px; font-size: 16px; max-width: 100%; }
+
+.hud-touch .hud-ex-toasts { top: 62px; }
+
+/* Always readable, but out of the way of both thumbs */
+.hud-touch .hud-attribution {
+  left: 8px;
+  right: 8px;
+  bottom: 3px;
+  font-size: 8.5px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+/* ---- book ---- */
+.hud-touch .hud-book-layer { place-items: stretch; padding: 44px 6px 28px; }
+.hud-touch .hud-panel.hud-book-panel {
+  width: auto;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  border-radius: 18px;
+  padding: 14px 12px;
+}
+.hud-touch .hud-book-tabs { left: 12px; gap: 4px; }
+.hud-touch .hud-book-tab { font-size: 15px; padding: 8px 13px 9px; }
+.hud-touch .hud-book-close { right: 8px; top: -24px; padding: 10px 12px; }
+.hud-touch .hud-set-row { flex-wrap: wrap; }
+.hud-touch .hud-set-rowlabel { flex: 1 1 200px; }
+.hud-touch .hud-set-seg button { min-height: 36px; }
+.hud-touch .hud-book-pages,
+.hud-touch .hud-book-col { -webkit-overflow-scrolling: touch; }
+
+/* ---- dialogue ---- */
+.hud-touch .hud-dlg-leave { padding: 9px 14px; }
+.hud-touch .hud-dlg-dock { width: min(860px, 96%); }
+
+/* ---- held upright ---- */
+@media (orientation: portrait) {
+  .hud-touch .hud-qb-slot,
+  .hud-touch .hud-qb-slot.hud-qb-indoor { top: 208px; right: 12px; }
+}
+
+/* ---- held sideways: little height ---- */
+@media (orientation: landscape) and (max-height: 500px) {
+  .hud-touch .hud-ex-hints { top: 12px; right: 112px; width: 88px; }
+  .hud-touch .hud-ex-row { flex-direction: row-reverse; right: 96px; bottom: 40px; }
+  .hud-touch .hud-ex-row:has(.hud-ex-slot[aria-label="Helicopter"][aria-pressed="true"]) { bottom: 40px; }
+  .hud-touch .hud-touch-actions { bottom: 30px; }
+  /* Beside the place name, so that the stick has the left side to itself */
+  .hud-touch .hud-panel.hud-ex-loc { max-width: 216px; }
+  .hud-touch .hud-ex-tracker-slot,
+  .hud-touch .hud-ex-tracker-slot.hud-ex-indoor {
+    left: calc(var(--hud-edge) + 226px);
+    top: 8px;
+    width: min(232px, calc(100% - 456px));
+  }
+  .hud-touch .hud-ex-prompt-slot { bottom: 104px; padding: 0 180px; }
+  .hud-touch .hud-ex-area { top: 26%; }
+  .hud-touch .hud-qb-slot,
+  .hud-touch .hud-qb-slot.hud-qb-indoor { top: 118px; right: 12px; }
+  .hud-touch .hud-book-layer { padding-bottom: 18px; }
+  .hud-touch .hud-dlg-scene { --hud-dlg-bar: 26px; --hud-dlg-gap: 10px; }
+  .hud-touch .hud-dlg-leave { top: 32px; padding: 7px 13px; border-radius: 12px; background: rgba(23, 18, 14, 0.75); }
+}

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { BUDGET } from "../device";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -59,13 +60,24 @@ export function createDioramaEnvironment(renderer: THREE.WebGLRenderer): THREE.T
   return rt.texture;
 }
 
+/**
+ * The game's slight colour boost, put into three's ACES tone mapping so that every path has it: the
+ * direct render (no blur, or the fast preset) as well as the OutputPass. Runs before any shader compiles.
+ */
+const ACES = "vec3 ACESFilmicToneMapping( vec3 color ) {";
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
+  ACES,
+  `${ACES}
+  color = max( mix( vec3( dot( color, vec3( 0.2126, 0.7152, 0.0722 ) ) ), color, 1.12 ), vec3( 0.0 ) );`
+);
+
 function makeTiltShiftShader(horizontal: boolean) {
   return {
     uniforms: {
       tDiffuse: { value: null as THREE.Texture | null },
       uResolution: { value: new THREE.Vector2(window.innerWidth, window.innerHeight) },
       uStrength: { value: 1.0 },
-      uVibrance: { value: horizontal ? 0.0 : 1.0 },
+      uVignette: { value: horizontal ? 0.0 : 1.0 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -78,7 +90,7 @@ function makeTiltShiftShader(horizontal: boolean) {
       uniform sampler2D tDiffuse;
       uniform vec2 uResolution;
       uniform float uStrength;
-      uniform float uVibrance;
+      uniform float uVignette;
       varying vec2 vUv;
 
       void main() {
@@ -99,9 +111,7 @@ function makeTiltShiftShader(horizontal: boolean) {
         col += texture2D(tDiffuse, vUv - stepVec * 4.0) * 0.016216;
 
         vec3 rgb = col.rgb;
-        if (uVibrance > 0.5) {
-          float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-          rgb = mix(vec3(luma), rgb, 1.12);
+        if (uVignette > 0.5) {
           float vig = smoothstep(1.04, 0.36, length(vUv - 0.5));
           rgb *= mix(0.93, 1.02, vig);
         }
@@ -115,12 +125,13 @@ function makeTiltShiftShader(horizontal: boolean) {
 /**
  * Budgeted 3-Tier Quality PostFX Renderer:
  * - "fast": Direct WebGL render (0 postFX passes, dpr <= 1.25 -> 60+ FPS on any GPU!)
- * - "balanced" (DEFAULT): Sky IBL + PBR normals + 2-Pass Smooth Bokeh Tilt-Shift (no heavy N8AO/Bloom -> 60 FPS!)
+ * - "balanced" (DEFAULT): Sky IBL + PBR normals, drawn directly; + 2-Pass Tilt-Shift if the player switches it on
  * - "ultra": Adds real-time N8AO Ambient Occlusion + subtle UnrealBloom for high-end GPUs!
  */
 export class DioramaComposer {
   public quality: QualityPreset = "balanced";
-  public tiltShiftEnabled = true;
+  /** Blur towards the top and bottom edge. Off unless chosen in the settings. */
+  public tiltShiftEnabled = false;
 
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -130,6 +141,7 @@ export class DioramaComposer {
   private bloomPass: UnrealBloomPass;
   private tiltH: ShaderPass;
   private tiltV: ShaderPass;
+  private resolutionScale = 1;
   private width: number;
   private height: number;
 
@@ -182,8 +194,7 @@ export class DioramaComposer {
 
   public setQuality(preset: QualityPreset) {
     this.quality = preset;
-    const maxDpr = preset === "fast" ? 1.15 : preset === "balanced" ? 1.5 : Math.min(window.devicePixelRatio, 2);
-    const dpr = Math.min(window.devicePixelRatio, maxDpr);
+    const dpr = Math.min(window.devicePixelRatio, BUDGET.maxDpr[preset]) * this.resolutionScale;
     this.renderer.setPixelRatio(dpr);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(this.width, this.height);
@@ -197,6 +208,12 @@ export class DioramaComposer {
     this.tiltV.enabled = useTilt;
     this.tiltH.uniforms.uStrength.value = useTilt ? 1.0 : 0.0;
     this.tiltV.uniforms.uStrength.value = useTilt ? 1.0 : 0.0;
+  }
+
+  /** Share of the preset's resolution to draw at (postfx/adaptiveResolution.ts lowers it on slow phones). */
+  public setResolutionScale(scale: number) {
+    this.resolutionScale = scale;
+    this.setQuality(this.quality);
   }
 
   public setTiltShift(enabled: boolean) {

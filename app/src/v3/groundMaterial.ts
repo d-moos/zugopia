@@ -5,6 +5,7 @@
  * Inputs per 500 m chunk: the cadastral splat `t_*.png` (R road/rail, G grass, B paved, rest
  * forest) and the detail map `d_*.png` from `data_pipeline/tlm_layers/bake_ground_detail.py`
  * (R signed distance to the carriageway edge, G gravel, B ballast, A open / built-up / old town).
+ * The splat's alpha holds the field on the grass (crop and row direction, `bake_fields.py`).
  * Everything is derived from those, so new map areas need no extra work.
  */
 import * as THREE from "three";
@@ -117,6 +118,71 @@ vec3 paving(vec2 w, vec2 size, float a, float gap, float corner, float bevel, fl
   vec3 near = mix(joint, col, stone);
   return mix(mix(joint, (lo + hi) * 0.5, 0.82), near, fade);
 }
+
+/** Crop rows: 1 on the row, 0 between; settles to its mean before the rows get finer than the pixels. */
+float rows(float p, float period, float px, out float slope) {
+  float a = 6.2832 * p / period;
+  float fade = 1.0 - smoothstep(0.18, 0.5, px / period);
+  slope = -sin(a) * fade;
+  return 0.5 + 0.5 * cos(a) * fade;
+}
+
+/** Colour of field code v (kinds in bake_fields.py). No texture reads: it runs inside a branch. */
+vec3 fieldColor(float v, vec2 w, float px, vec3 grass, vec4 nBig, vec4 nMid, vec4 nFine, out vec2 tilt) {
+  float kind = floor((v - 1.0) / 12.0);
+  float yaw = (v - 1.0 - kind * 12.0) * 0.261799;
+  vec2 across = vec2(sin(yaw), cos(yaw));
+  float p = dot(w, across) + (nMid.b - 0.5) * 0.5;
+  float drift = 0.93 + 0.14 * nBig.r + 0.10 * (nMid.a - 0.5);
+  float slope = 0.0;
+  float depth = 0.0;
+  vec3 soil = mix(${rgb("#9a7650")}, ${rgb("#b08a60")}, nFine.r);
+  vec3 col = grass;
+  if (kind < 0.5) { // maize
+    float r = rows(p, 1.7, px, slope);
+    col = mix(soil * 0.8, mix(${rgb("#4f9a3a")}, ${rgb("#6fb548")}, nFine.g), smoothstep(0.25, 0.6, r));
+    depth = 0.55;
+  } else if (kind < 1.5) { // potatoes, beet
+    float r = rows(p, 1.5, px, slope);
+    col = mix(soil, mix(${rgb("#5aa84a")}, ${rgb("#84c25a")}, nFine.g), smoothstep(0.42, 0.72, r));
+    depth = 0.45;
+  } else if (kind < 2.5) { // ripe cereal, with tramlines
+    float r = rows(p, 0.8, px, slope);
+    float tram = abs(mod(p, 12.0) - 6.0);
+    col = mix(${rgb("#dcb357")}, ${rgb("#f0d07c")}, 0.35 * r + 0.65 * nMid.r);
+    col *= 1.0 - 0.16 * smoothstep(0.5, 0.25, abs(tram - 0.9)) * (1.0 - smoothstep(0.3, 0.9, px));
+    depth = 0.16;
+  } else if (kind < 3.5) { // ploughed
+    float r = rows(p, 1.15, px, slope);
+    col = soil * (0.82 + 0.26 * r);
+    depth = 0.6;
+  } else if (kind < 4.5) { // rape in flower
+    float r = rows(p, 0.9, px, slope);
+    col = mix(${rgb("#d9cf3a")}, ${rgb("#f6e550")}, 0.4 * r + 0.6 * nFine.g);
+    depth = 0.12;
+  } else if (kind < 5.5) { // young cereal
+    float r = rows(p, 0.9, px, slope);
+    col = mix(${rgb("#6cb350")}, ${rgb("#8fd062")}, 0.6 * r + 0.4 * nMid.r);
+    depth = 0.2;
+  } else if (kind < 6.5) { // ley: mown in swathes, up and down
+    float r = smoothstep(0.42, 0.58, rows(p, 7.0, px, slope));
+    slope = 0.0;
+    col = mix(${rgb("#8bcf52")}, ${rgb("#a5e06a")}, r) * (0.97 + 0.08 * nFine.g);
+  } else if (kind < 7.5) { // hay meadow in flower
+    float near = 1.0 - smoothstep(0.1, 0.5, px);
+    col = mix(grass * vec3(1.02, 0.97, 0.9), ${rgb("#b4cf62")}, 0.35 * nMid.r);
+    col = mix(col, ${rgb("#fff1a0")}, smoothstep(0.66, 0.74, nFine.a) * 0.75 * near);
+    col = mix(col, ${rgb("#f7d3e2")}, smoothstep(0.70, 0.76, nFine.r) * 0.6 * near);
+  } else if (kind < 8.5) { // pasture: cropped short, darker tussocks
+    col = mix(${rgb("#86c452")}, ${rgb("#9ad262")}, nMid.r);
+    col = mix(col, ${rgb("#5f9f3e")}, smoothstep(0.60, 0.68, nFine.b) * 0.6);
+  } else { // wet meadow, sedge, reed
+    col = mix(${rgb("#8fae54")}, ${rgb("#c3b56a")}, smoothstep(0.38, 0.64, nMid.g));
+    col = mix(col, ${rgb("#6f9a4c")}, smoothstep(0.58, 0.70, nFine.b) * 0.7);
+  }
+  tilt = across * slope * depth;
+  return col * drift;
+}
 `;
 
 const MAP_FRAGMENT = /* glsl */ `
@@ -145,6 +211,13 @@ const MAP_FRAGMENT = /* glsl */ `
   grass = mix(grass, ${rgb("#aae46c")}, smoothstep(0.56, 0.74, nBig.g) * 0.7);
   grass = mix(grass, ${rgb("#66b03c")}, smoothstep(0.60, 0.72, nFine.b) * 0.55);
   grass = mix(grass, ${rgb("#c2f084")}, smoothstep(0.66, 0.76, nFine.a) * 0.6);
+
+  // Field code of the nearest splat texel (codes must not be blended), looked up a little off for a
+  // ragged edge between parcels. 0 = no field; anything above 120 = splat not loaded yet.
+  vec2 fieldTilt = vec2(0.0);
+  vec2 ft = clamp(floor(vec2(vTerrainUv.x, 1.0 - vTerrainUv.y) * 511.0 + (nFine.rg - 0.5) * 2.0 + 0.5), 0.0, 511.0);
+  float field = floor(255.5 - texelFetch(uCad, ivec2(int(ft.x), 511 - int(ft.y)), 0).a * 255.0);
+  if (field > 0.5 && field < 120.5) grass = fieldColor(field, w, px, grass, nBig, nMid, nFine, fieldTilt);
   grass = mix(grass, grass * vec3(0.86, 0.97, 0.78), alpine * 0.62);
 
   vec3 forest = mix(${rgb("#64924a")}, ${rgb("#78a850")}, smoothstep(0.35, 0.65, nMid.g));
@@ -187,7 +260,7 @@ const MAP_FRAGMENT = /* glsl */ `
   wt /= max(0.001, wt.x + wt.y + wt.z + wt.w);
 
   vec3 ground = footpath * wt.x + grass * wt.y + pavedTex * wt.z + forest * wt.w;
-  gTilt = pavedTilt * wt.z + cobbleTilt * wt.x * oldTown;
+  gTilt = pavedTilt * wt.z + cobbleTilt * wt.x * oldTown + fieldTilt * wt.y;
   gRough = 0.82 - 0.18 * wt.z;
 
   // ---- carriageway with gutter, kerb (built-up) or gravel verge (country) ----

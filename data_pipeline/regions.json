@@ -86,7 +86,7 @@
         "burgZug": { "egid": "322322", "e": 2681742.6, "n": 1224357.9, "r": 12.0, "minH": 20.0, "replace": true, "collider": [[-6.8, -6.1, 6.8, 6.1], [4.5, -4.4, 12.7, 6.0]] },
         "stOswald": { "egid": "191781397", "e": 2681681.6, "n": 1224366.0, "r": 18.0, "minH": 45.0 }
       },
-      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug",
+      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug · BAFU/WSL Lebensraumkarte",
       "landmarks": [
         { "id": "seepromenade", "name": "Landsgemeindeplatz & Seepromenade", "short": "Seepromenade", "blurb": "Lakefront square with wooden piers and the MS Zug steamer.", "x": -485, "z": -580, "travel": { "x": -496, "z": -592 }, "kind": "lake" },
         { "id": "zytturm", "name": "Zug Altstadt & Zytturm", "short": "Zytturm", "blurb": "The old town clocktower at Kolinplatz.", "x": -380, "z": -465, "travel": { "x": -392, "z": -447 }, "kind": "town", "aliases": ["Altstadt"] },
@@ -109,7 +109,7 @@
       "out": "seengen",
       "lake": { "name": "Hallwilersee", "label": "Hallwilersee", "bathy": "hallwilersee" },
       "spawn": "190140971",
-      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau"
+      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau · BAFU/WSL Lebensraumkarte"
     },
     "lenzburg": {
       "label": "Lenzburg",
@@ -120,7 +120,7 @@
       "tag": "",
       "out": "lenzburg",
       "spawn": "590657",
-      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau"
+      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau · BAFU/WSL Lebensraumkarte"
     },
     "zug": {
       "label": "Zug",
@@ -439,7 +439,7 @@
           "minH": 45.0
         }
       },
-      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug",
+      "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Zug · Stadt Zug · BAFU/WSL Lebensraumkarte",
       "landmarks": [
         {
           "id": "seepromenade",
