@@ -102,6 +102,7 @@
     "seengen": {
       "label": "Seengen",
       "title": "Seengen & Hallwilersee",
+      "hidden": true,
       "bounds": [2656000, 2659500, 1239000, 1243000],
       "origin": [2657500, 1241000],
       "raw": "seengen",
@@ -114,6 +115,7 @@
     "lenzburg": {
       "label": "Lenzburg",
       "title": "Lenzburg & Staufberg",
+      "hidden": true,
       "bounds": [2654000, 2657500, 1247000, 1250000],
       "origin": [2656000, 1248500],
       "raw": "lenzburg",

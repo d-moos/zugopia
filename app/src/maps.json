@@ -149,6 +149,126 @@
      ]
     },
     {
+     "id": "postplatz",
+     "name": "Postplatz & Alte Hauptpost",
+     "short": "Postplatz",
+     "kind": "town",
+     "blurb": "Built 1899-1902 in Italian Renaissance style; the city's main post office until 2015.",
+     "x": -288.8,
+     "z": -665.7,
+     "travel": {
+      "x": -302.4,
+      "z": -677.6
+     }
+    },
+    {
+     "id": "casino",
+     "name": "Theater Casino Zug",
+     "short": "Casino",
+     "kind": "lake",
+     "blurb": "Opened in 1909 by Keiser & Bracher, the city's stage for theatre and music by the lake.",
+     "x": -475.3,
+     "z": -255.9,
+     "travel": {
+      "x": -468.5,
+      "z": -277.2
+     }
+    },
+    {
+     "id": "kapuziner",
+     "name": "Kapuzinerkloster & Kapuzinerturm",
+     "short": "Kapuziner",
+     "kind": "castle",
+     "blurb": "Friary of 1595 against the town wall; the tower's peace bell rings every year on 8 May.",
+     "x": -191.7,
+     "z": -550.7,
+     "travel": {
+      "x": -178.4,
+      "z": -550.7
+     }
+    },
+    {
+     "id": "st_michael",
+     "name": "Pfarrkirche St. Michael",
+     "short": "St. Michael",
+     "kind": "town",
+     "blurb": "Zug's largest church, built 1898-1902 above the old town, with a needle spire 70 m high.",
+     "x": -171.3,
+     "z": -90.8,
+     "travel": {
+      "x": -198.4,
+      "z": -111.7
+     }
+    },
+    {
+     "id": "ref_kirche",
+     "name": "Reformierte Kirche & Alpenquai",
+     "short": "Ref. Kirche",
+     "kind": "lake",
+     "blurb": "Grey stone church of the Reformed parish, with a rose window and a gilded weathercock.",
+     "x": -491.9,
+     "z": -1096.3,
+     "travel": {
+      "x": -487.7,
+      "z": -1109.2
+     }
+    },
+    {
+     "id": "park_tower",
+     "name": "Park Tower",
+     "short": "Park Tower",
+     "kind": "town",
+     "blurb": "The city's tallest building: 81 m of black window grid on the old Landis & Gyr site.",
+     "x": -476.4,
+     "z": -1448.8,
+     "travel": {
+      "x": -477.5,
+      "z": -1432.0
+     }
+    },
+    {
+     "id": "arenaplatz",
+     "name": "Arenaplatz & Uptown",
+     "short": "Arenaplatz",
+     "kind": "town",
+     "blurb": "Bronze high-rise with one slanted side beside the ice arena; a sky lounge fills the top floor.",
+     "aliases": [
+      "Arena"
+     ],
+     "x": -1014.1,
+     "z": -1586.7,
+     "travel": {
+      "x": -1000.8,
+      "z": -1575.7
+     }
+    },
+    {
+     "id": "st_verena",
+     "name": "Kapelle St. Verena",
+     "short": "St. Verena",
+     "kind": "mountain",
+     "blurb": "White baroque chapel at the forest edge, with red onion domes and a gilded St Verena on top.",
+     "x": 823.6,
+     "z": -398.0,
+     "travel": {
+      "x": 839.3,
+      "z": -398.0
+     }
+    },
+    {
+     "id": "theilerhaus",
+     "name": "Theilerhaus",
+     "short": "Theilerhaus",
+     "kind": "town",
+     "blurb": "Brick factory of 1896 where Landis & Gyr began; now the seat of the administrative court.",
+     "x": -295.8,
+     "z": 152.2,
+     "travel": {
+      "x": -285.5,
+      "z": 155.1
+     }
+    },
+    {
      "id": "baar_dorf",
      "name": "Baar Dorf & St. Martin",
      "short": "Baar",
@@ -360,19 +480,6 @@
      "kind": "station"
     },
     {
-     "id": "train_zug_postplatz",
-     "name": "Zug Postplatz Bahnhof",
-     "short": "Zug Postplatz",
-     "blurb": "Railway station (SBB CFF FFS).",
-     "x": -247.0,
-     "z": -707.0,
-     "travel": {
-      "x": -247.0,
-      "z": -707.0
-     },
-     "kind": "station"
-    },
-    {
      "id": "train_zug_casino",
      "name": "Zug Casino Bahnhof",
      "short": "Zug Casino",
@@ -423,6 +530,19 @@
       "z": -3733.1
      },
      "kind": "station"
+    },
+    {
+     "id": "ship_cham_see",
+     "name": "Cham (See)",
+     "short": "Cham (See)",
+     "blurb": "Ship landing (SGZ).",
+     "x": -4316.0,
+     "z": -1808.0,
+     "travel": {
+      "x": -4316.0,
+      "z": -1808.0
+     },
+     "kind": "lake"
     },
     {
      "id": "ship_zug_bahnhofsteg_see",
@@ -579,224 +699,6 @@
      }
     ]
    }
-  },
-  {
-   "id": "seengen",
-   "label": "Seengen",
-   "title": "Seengen & Hallwilersee",
-   "dir": "seengen",
-   "bounds": {
-    "minX": -1500.0,
-    "maxX": 2000.0,
-    "minZ": -2000.0,
-    "maxZ": 2000.0
-   },
-   "spawn": [
-    -391.1,
-    -653.9
-   ],
-   "lake": "Hallwilersee",
-   "mountainY": null,
-   "story": false,
-   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau · BAFU/WSL Lebensraumkarte",
-   "landmarks": [
-    {
-     "id": "hallwyl",
-     "name": "Schloss Hallwyl",
-     "short": "Schloss Hallwyl",
-     "kind": "castle",
-     "blurb": "Moated castle on two islands in the Aabach, seat of the lords of Hallwyl since the 12th century.",
-     "x": -405.3,
-     "z": -637.2,
-     "travel": {
-      "x": -391.1,
-      "z": -653.9
-     }
-    },
-    {
-     "id": "seengen_dorf",
-     "name": "Seengen Dorf & Kirche",
-     "short": "Seengen",
-     "kind": "town",
-     "aliases": [
-      "Seengen"
-     ],
-     "blurb": "The village around its bright classicist church of 1821.",
-     "x": 288.8,
-     "z": -992.1,
-     "travel": {
-      "x": 295.1,
-      "z": -976.4
-     }
-    },
-    {
-     "id": "brestenberg",
-     "name": "Schloss Brestenberg",
-     "short": "Brestenberg",
-     "kind": "castle",
-     "aliases": [
-      "Brestenberg"
-     ],
-     "blurb": "Baroque manor of 1625 among the vineyards above the lake.",
-     "x": 704.2,
-     "z": -289.0,
-     "travel": {
-      "x": 716.9,
-      "z": -292.4
-     }
-    },
-    {
-     "id": "train_boniswil",
-     "name": "Boniswil Bahnhof",
-     "short": "Boniswil",
-     "blurb": "Railway station (SBB CFF FFS).",
-     "x": -1110.5,
-     "z": 256.2,
-     "travel": {
-      "x": -1110.5,
-      "z": 256.2
-     },
-     "kind": "station"
-    },
-    {
-     "id": "ship_boniswil_see",
-     "name": "Boniswil (See)",
-     "short": "Boniswil (See)",
-     "blurb": "Ship landing (SGH).",
-     "x": -10.8,
-     "z": 1424.8,
-     "travel": {
-      "x": -10.8,
-      "z": 1424.8
-     },
-     "kind": "lake"
-    },
-    {
-     "id": "ship_seengen_see",
-     "name": "Seengen (See)",
-     "short": "Seengen (See)",
-     "blurb": "Ship landing (SGH).",
-     "x": 264.0,
-     "z": -206.0,
-     "travel": {
-      "x": 264.0,
-      "z": -206.0
-     },
-     "kind": "lake"
-    }
-   ],
-   "spawnYaw": 2.44
-  },
-  {
-   "id": "lenzburg",
-   "label": "Lenzburg",
-   "title": "Lenzburg & Staufberg",
-   "dir": "lenzburg",
-   "bounds": {
-    "minX": -2000.0,
-    "maxX": 1500.0,
-    "minZ": -1500.0,
-    "maxZ": 1500.0
-   },
-   "spawn": [
-    4.4,
-    -268.0
-   ],
-   "lake": null,
-   "mountainY": null,
-   "story": false,
-   "attribution": "Data: © swisstopo (ALTI3D, CityGML, swissIMAGE) · BAV ÖV · AV Kanton Aargau · BAFU/WSL Lebensraumkarte",
-   "landmarks": [
-    {
-     "id": "schloss_lenzburg",
-     "name": "Schloss Lenzburg",
-     "short": "Schloss",
-     "kind": "castle",
-     "aliases": [
-      "Schloss Lenzburg",
-      "Schlossberg"
-     ],
-     "blurb": "Hilltop castle of the counts of Lenzburg, begun in the 11th century.",
-     "x": 382.5,
-     "z": -238.2,
-     "travel": {
-      "x": 387.4,
-      "z": -224.5
-     }
-    },
-    {
-     "id": "altstadt",
-     "name": "Lenzburg Altstadt & Stadtkirche",
-     "short": "Altstadt",
-     "kind": "town",
-     "aliases": [
-      "Altstadt"
-     ],
-     "blurb": "The small walled old town below the castle hill, with its church tower.",
-     "x": -90.8,
-     "z": -345.2,
-     "travel": {
-      "x": -114.4,
-      "z": -349.8
-     }
-    },
-    {
-     "id": "rathaus",
-     "name": "Rathausgasse & Rathaus",
-     "short": "Rathaus",
-     "kind": "town",
-     "blurb": "The baroque town hall on the main street of the old town.",
-     "x": -6.6,
-     "z": -256.7,
-     "travel": {
-      "x": 4.4,
-      "z": -268.0
-     }
-    },
-    {
-     "id": "staufberg",
-     "name": "Staufberg & Bergkirche",
-     "short": "Staufberg",
-     "kind": "mountain",
-     "aliases": [
-      "Staufberg"
-     ],
-     "blurb": "Pilgrimage church on its vineyard hill, known for its 15th-century stained glass.",
-     "x": -1320.3,
-     "z": 494.4,
-     "travel": {
-      "x": -1341.2,
-      "z": 502.4
-     }
-    },
-    {
-     "id": "jva",
-     "name": "JVA Lenzburg (Fünfstern)",
-     "short": "Fünfstern",
-     "kind": "town",
-     "blurb": "The star-shaped prison of 1864: five wings around a central hall.",
-     "x": -177.0,
-     "z": 668.2,
-     "travel": {
-      "x": -164.9,
-      "z": 683.5
-     }
-    },
-    {
-     "id": "train_lenzburg",
-     "name": "Lenzburg Bahnhof",
-     "short": "Lenzburg",
-     "blurb": "Railway station (SBB CFF FFS).",
-     "x": -763.9,
-     "z": -713.5,
-     "travel": {
-      "x": -763.9,
-      "z": -713.5
-     },
-     "kind": "station"
-    }
-   ],
-   "spawnYaw": 2.37
   }
  ]
 }

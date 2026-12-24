@@ -112,10 +112,16 @@ function pane(w: number, h: number, x: number, y: number, z: number): THREE.Buff
   return g;
 }
 
+/** Natural width (m) of a bay of a glazed row; bays are stretched a little to fill their wall. */
+export const BAY_WIDTH = 6.8;
+
 export interface OpeningGeometries {
   classicFrame: THREE.BufferGeometry;
   classicGlass: THREE.BufferGeometry;
   modernFrame: THREE.BufferGeometry;
+  /** One bay (BAY_WIDTH) of the glazed rows of tall buildings. */
+  bayFrame: THREE.BufferGeometry;
+  bayGlass: THREE.BufferGeometry;
   modernGlass: THREE.BufferGeometry;
   shutter: THREE.BufferGeometry;
   shopFrame: THREE.BufferGeometry;
@@ -155,6 +161,14 @@ export function createOpeningGeometries(): OpeningGeometries {
     b.box(0, -0.8, 2.62, 0.13, BACK, 0.18, concrete);
     for (const x of [-1.11, -0.37, 0.37, 1.11]) b.box(x, 0, 0.07, 1.46, BACK, -0.04, dark);
     for (const y of [-0.71, 0.71]) b.box(0, y, 2.25, 0.07, BACK, -0.04, dark);
+  });
+
+  // Bay of a glazed row (tall_windows.py, 1.55 m high): head, sill slab and four panes. Few parts, there are many.
+  const bayFrame = geo((b) => {
+    const w = BAY_WIDTH;
+    b.box(0, 0.81, w, 0.12, BACK, 0.06, concrete);
+    b.box(0, -0.82, w, 0.14, BACK, 0.12, concrete);
+    for (const x of [-0.5, -0.25, 0, 0.25, 0.5]) b.box(x * (w - 0.12), 0, 0.12, 1.52, BACK, -0.01, dark);
   });
 
   // Shutter: leaf with two raised panels, tinted per instance
@@ -230,6 +244,8 @@ export function createOpeningGeometries(): OpeningGeometries {
     classicFrame,
     classicGlass: pane(0.92, 1.24, 0, 0, -0.1),
     modernFrame,
+    bayFrame,
+    bayGlass: pane(BAY_WIDTH - 0.1, 1.52, 0, 0, -0.085),
     modernGlass: pane(2.22, 1.42, 0, 0, -0.085),
     shutter,
     shopFrame,
@@ -318,9 +334,10 @@ function uprightBox(out: GeoBuilder, x: number, y: number, z: number, sx: number
 /**
  * Parapets, fascia boards, chimneys and roof boxes for every building in a chunk. The rims come from
  * the outline of each building's roof faces: an edge used by one face only, with no roof of the same
- * height just beyond it (swissBUILDINGS3D faces do not always share vertices).
+ * height just beyond it (swissBUILDINGS3D faces do not always share vertices). Hero buildings with a known
+ * look (`lookOf`) get their own board colour and no made-up chimney.
  */
-export function buildRoofTrim(slices: RoofSlice[]): THREE.BufferGeometry | null {
+export function buildRoofTrim(slices: RoofSlice[], lookOf?: (x: number, z: number) => { trim?: string } | undefined): THREE.BufferGeometry | null {
   const buildings = new Map<string, { x: number; z: number; tris: RoofTri[] }>();
   for (const s of slices) {
     for (let i = 0; i + 8 < s.pos.length; i += 9) {
@@ -351,6 +368,8 @@ export function buildRoofTrim(slices: RoofSlice[]): THREE.BufferGeometry | null 
   const skylight = rgb("#8fc4dc");
 
   for (const b of buildings.values()) {
+    const look = lookOf?.(b.x, b.z);
+    const boards = look?.trim ? rgb(look.trim) : null;
     const quant = (p: THREE.Vector3) => `${Math.round(p.x * 20)},${Math.round(p.y * 20)},${Math.round(p.z * 20)}`;
     const edges = new Map<string, { t: RoofTri; i: number; count: number }>();
     for (const t of b.tris) {
@@ -393,7 +412,7 @@ export function buildRoofTrim(slices: RoofSlice[]): THREE.BufferGeometry | null 
       if (e.t.n.y >= FLAT_NY) {
         edgeBeam(out, a, c, side, -0.26, 0.07, -0.14, 0.28, coping, b.x, b.z);
       } else {
-        const colour = fascia[e.t.bucket] ?? fascia[2];
+        const colour = boards ?? fascia[e.t.bucket] ?? fascia[2];
         edgeBeam(out, a, c, side, -0.06, 0.1, -0.2, 0.06, colour, b.x, b.z);
       }
     }
@@ -410,7 +429,7 @@ export function buildRoofTrim(slices: RoofSlice[]): THREE.BufferGeometry | null 
         pitched = t;
       }
     }
-    if (pitched && pitched.area > 9 && buildingHash(b.x, b.z, 1) < 0.75) {
+    if (pitched && pitched.area > 9 && buildingHash(b.x, b.z, 1) < 0.75 && !look) {
       const top = pitched.p.reduce((m, p) => (p.y > m.y ? p : m));
       const c = pitched.p[0].clone().add(pitched.p[1]).add(pitched.p[2]).divideScalar(3).lerp(top, 0.35);
       const yaw = Math.atan2(pitched.n.x, pitched.n.z);

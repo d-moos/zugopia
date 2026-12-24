@@ -13,6 +13,7 @@ import {
 } from "../textures";
 import { createPBRFlagstones } from "../pbrTextures";
 import {
+  BAY_WIDTH,
   buildingHash,
   buildRoofTrim,
   createOpeningGeometries,
@@ -21,6 +22,7 @@ import {
 } from "./buildingDetails";
 import { buildChunkTrees, ChunkCrown, createTreeLibrary, TreeLibrary } from "./foliage";
 import { FootprintIndex } from "./footprintIndex";
+import { HeroLooks, type Painter } from "./heroLook";
 import { applyOcclusionCutout, NO_BUILDING } from "./occlusionCutout";
 import { TlmSpatialIndex } from "./tlmSpatial";
 import { applyGroundMaterial, loadGroundDetail } from "./groundMaterial";
@@ -92,12 +94,14 @@ function buildTriMeshGeometry(
   posArr: Float32Array,
   isRoof: boolean,
   footprints: FootprintIndex,
-  tint: TintKind = "soft"
+  tint: TintKind = "soft",
+  painter?: Painter,
+  knownTags?: Float32Array
 ): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
   // Footprint centre of the owning building, so a whole building can fade when it hides the player
-  const tags = footprints.tagTriangles(posArr);
+  const tags = knownTags ?? footprints.tagTriangles(posArr);
   geo.setAttribute("aBldg", new THREE.BufferAttribute(tags, 2));
   geo.computeVertexNormals();
 
@@ -105,6 +109,7 @@ function buildTriMeshGeometry(
   const count = posArr.length / 3;
   const uvs = new Float32Array(count * 2);
   const colors = new Float32Array(count * 3);
+  let lowY = 0; // lowest corner of the current triangle
 
   for (let i = 0; i < count; i++) {
     const x = posArr[i * 3];
@@ -131,12 +136,15 @@ function buildTriMeshGeometry(
       uvs[i * 2 + 1] = x * (ny * hz) + y * (nz * hx - nx * hz) + z * (-ny * hx);
     }
 
+    if (painter && i % 3 === 0) lowY = Math.min(y, posArr[i * 3 + 4], posArr[i * 3 + 7]);
     const bx = tags[i * 2];
     const bz = tags[i * 2 + 1];
     let r = 1;
     let g = 1;
     let b = 1;
-    if (bx > NO_BUILDING && tint !== "none") {
+    const painted = bx > NO_BUILDING ? painter?.(bx, bz, ny, lowY) : null;
+    if (painted) ({ r, g, b } = painted);
+    else if (bx > NO_BUILDING && tint !== "none") {
       const pick = buildingHash(bx, bz, 11);
       if (tint === "soft") r = g = b = 0.93 + pick * 0.12;
       else {
@@ -203,6 +211,8 @@ export class ChunkManager {
     emissive: "#d8f0ff",
     emissiveIntensity: 0.14,
   });
+  /** Window glass, shared with the hero windows (heroFacades.ts) so that they light up at night as well. */
+  public readonly glass = { classic: this.classicGlassMat, modern: this.modernGlassMat };
   private readonly uNight = { value: 0 };
   private readonly planterMat = new THREE.MeshStandardMaterial({ color: "#b55a3b", roughness: 0.7 });
   private readonly flowerMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.44 });
@@ -575,14 +585,24 @@ export class ChunkManager {
       };
 
       let ptr = 0;
+      const looks = HeroLooks.forChunk(this.manifest.heroes, footprints);
+      /** The next `count` geometry buckets of the file, heroes sorted into their real materials */
+      const buckets = (count: number, first: number, kind: "wall" | "roof"): { pos: Float32Array; tags?: Float32Array }[] => {
+        const out: Float32Array[] = [];
+        for (let i = 0; i < count; i++) {
+          out.push(body.subarray(ptr, ptr + header[first + i]));
+          ptr += header[first + i];
+        }
+        return looks ? looks.rebucket(out, kind, footprints) : out.map((pos) => ({ pos }));
+      };
 
       // 6 PBR Roof buckets
       const roofSlices: RoofSlice[] = [];
+      const roofs = buckets(6, 0, "roof");
       for (let i = 0; i < 6; i++) {
-        const len = header[i];
-        if (len >= 9) {
-          const slice = body.subarray(ptr, ptr + len);
-          const geo = buildTriMeshGeometry(slice, true, footprints, i === 3 ? "flatRoof" : "soft");
+        const { pos: slice, tags } = roofs[i];
+        if (slice.length >= 9) {
+          const geo = buildTriMeshGeometry(slice, true, footprints, i === 3 ? "flatRoof" : "soft", looks?.painter("roof", i), tags);
           disposables.push(geo);
           roofSlices.push({ bucket: i, pos: slice, tags: geo.getAttribute("aBldg").array as Float32Array });
           const mesh = new THREE.Mesh(geo, this.roofMats[i]);
@@ -592,15 +612,14 @@ export class ChunkManager {
           shadowCasters.push(mesh);
           root.add(mesh);
         }
-        ptr += len;
       }
 
       // 8 PBR Architectural Wall buckets
+      const walls = buckets(8, 6, "wall");
       for (let i = 0; i < 8; i++) {
-        const len = header[6 + i];
-        if (len >= 9) {
-          const slice = body.subarray(ptr, ptr + len);
-          const geo = buildTriMeshGeometry(slice, false, footprints, i === 7 ? "modern" : "soft");
+        const { pos: slice, tags } = walls[i];
+        if (slice.length >= 9) {
+          const geo = buildTriMeshGeometry(slice, false, footprints, i === 7 ? "modern" : "soft", looks?.painter("wall", i), tags);
           disposables.push(geo);
           const mesh = new THREE.Mesh(geo, this.wallMats[i]);
           mesh.name = `wall:${i}`;
@@ -609,7 +628,6 @@ export class ChunkManager {
           shadowCasters.push(mesh);
           root.add(mesh);
         }
-        ptr += len;
       }
 
       // Stone foundation skirts
@@ -626,7 +644,7 @@ export class ChunkManager {
       ptr += plinthLen;
 
       // Parapets, eave boards, chimneys and roof boxes, derived from the roof faces
-      const trimGeo = buildRoofTrim(roofSlices);
+      const trimGeo = buildRoofTrim(roofSlices, looks ? (x, z) => looks.of(x, z) : undefined);
       if (trimGeo) {
         disposables.push(trimGeo);
         const trim = new THREE.Mesh(trimGeo, this.trimMat);
@@ -659,11 +677,12 @@ export class ChunkManager {
       type InstanceSet = ReturnType<typeof newSet>;
       const dummy = new THREE.Object3D();
       /** Adds an instance at a window-local offset (sideways, up, outwards) from its record */
-      const place = (set: InstanceSet, x: number, y: number, z: number, yaw: number, rec: number, side = 0, up = 0, out = 0, color?: THREE.Color) => {
+      const place = (set: InstanceSet, x: number, y: number, z: number, yaw: number, rec: number, side = 0, up = 0, out = 0, color?: THREE.Color, stretch = 1) => {
         const cos = Math.cos(yaw);
         const sin = Math.sin(yaw);
         dummy.position.set(x + cos * side + sin * out, y + up, z - sin * side + cos * out);
         dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(stretch, 1, 1);
         dummy.updateMatrix();
         set.m.push(dummy.matrix.clone());
         pushBldg(set.b, rec);
@@ -673,7 +692,8 @@ export class ChunkManager {
       const colourOf = (list: THREE.Color[], rec: number, salt: number) =>
         list[rec >= 0 ? Math.floor(buildingHash(footprints.centreX(rec), footprints.centreZ(rec), salt) * list.length) : 0];
 
-      // Windows & shop fronts (in detailGroup). Style: 0 historic, 1 classic, 2 modern, 3 shop, 4 entrance
+      // Windows & shop fronts (in detailGroup). Style: 0 historic, 1 classic, 2 modern, 3 shop, 4 entrance,
+      // 10 + w glazed row of w metres, 1000 + w the same for flats (tall_windows.py)
       const winCount = header[15];
       const winSlice = body.subarray(ptr, ptr + winCount * 5);
       ptr += winCount * 5;
@@ -681,6 +701,7 @@ export class ChunkManager {
       if (winCount > 0) {
         const classic = newSet();
         const modern = newSet();
+        const bays = newSet();
         const shutters = newSet();
         const shops = newSet();
         const awnings = newSet();
@@ -695,8 +716,17 @@ export class ChunkManager {
           const yaw = winSlice[i * 5 + 3];
           const styleId = Math.round(winSlice[i * 5 + 4]);
           const rec = footprints.find(wx, wz);
+          const look = rec >= 0 ? looks?.of(footprints.centreX(rec), footprints.centreZ(rec)) : undefined;
+          if (look?.windows === false && (styleId !== 4 || look.doors === false)) continue;
 
-          if (styleId === 2) {
+          if (styleId >= 10) {
+            const flats = styleId >= 1000;
+            const width = winSlice[i * 5 + 4] - (flats ? 1000 : 10);
+            // Offices are glazed from end to end, flats have a piece of wall between their windows
+            const n = Math.max(1, Math.round(width / (flats ? 4.8 : BAY_WIDTH)));
+            const pitch = width / n;
+            for (let k = 0; k < n; k++) place(bays, wx, wy, wz, yaw, rec, (k - (n - 1) / 2) * pitch, 0, 0, undefined, (pitch - (flats ? Math.min(1.3, 0.3 * pitch) : 0)) / BAY_WIDTH);
+          } else if (styleId === 2) {
             place(modern, wx, wy, wz, yaw, rec);
           } else if (styleId === 3) {
             place(shops, wx, wy, wz, yaw, rec);
@@ -706,8 +736,8 @@ export class ChunkManager {
           } else {
             place(classic, wx, wy, wz, yaw, rec);
             const hasShutters = styleId === 0 || (rec >= 0 && buildingHash(footprints.centreX(rec), footprints.centreZ(rec), 6) < 0.45);
-            if (hasShutters) {
-              const colour = colourOf(SHUTTER_COLOURS, rec, 7);
+            if (look?.shutters !== undefined ? look.shutters : hasShutters) {
+              const colour = look?.shutters ? new THREE.Color(look.shutters) : colourOf(SHUTTER_COLOURS, rec, 7);
               for (const side of [-0.8, 0.8]) place(shutters, wx, wy, wz, yaw, rec, side, 0, 0, colour);
             }
             if (styleId === 0 && i % 2 === 0) {
@@ -720,6 +750,7 @@ export class ChunkManager {
         const o = this.openings;
         addInstances([[o.classicFrame, this.joineryMat], [o.classicGlass, this.classicGlassMat]], classic.m, classic.b, "window");
         addInstances([[o.modernFrame, this.joineryMat], [o.modernGlass, this.modernGlassMat]], modern.m, modern.b, "window");
+        addInstances([[o.bayFrame, this.joineryMat], [o.bayGlass, this.modernGlassMat]], bays.m, bays.b, "window-row");
         addInstances([[o.shopFrame, this.joineryMat], [o.shopGlass, this.classicGlassMat]], shops.m, shops.b, "window-shop");
         addInstances([[o.awning, this.paintMat]], awnings.m, awnings.b, "window-awning", awnings.c);
         addInstances([[o.entranceFrame, this.joineryMat], [o.entranceGlass, this.modernGlassMat]], entrances.m, entrances.b, "door-entrance");
@@ -738,6 +769,7 @@ export class ChunkManager {
         for (let i = 0; i < doorCount; i++) {
           const [x, y, z, yaw] = doorSlice.subarray(i * 4, i * 4 + 4);
           const rec = footprints.find(x, z);
+          if (rec >= 0 && looks?.of(footprints.centreX(rec), footprints.centreZ(rec))?.doors === false) continue;
           place(surrounds, x, y, z, yaw, rec);
           place(leaves, x, y, z, yaw, rec, 0, 0, 0, colourOf(DOOR_COLOURS, rec, 9));
         }
@@ -777,6 +809,12 @@ export class ChunkManager {
   }
 
   /** Smoothly lights up all 3,308 building interiors for Golden Hour (0.45) & Cozy Alpine Dusk (1.0) in O(1)! */
+  /** Is the chunk around this point loaded, i.e. are the buildings there drawn? */
+  public isLoadedAt(x: number, z: number): boolean {
+    const cs = this.manifest.meta.chunkSize;
+    return this.loaded.has(`${Math.floor(x / cs)}_${Math.floor(z / cs)}`);
+  }
+
   public setNightFactor(f: number) {
     this.uNight.value = f;
     this.classicGlassMat.color.set("#4f80a8").lerp(new THREE.Color("#ffd87a"), f);

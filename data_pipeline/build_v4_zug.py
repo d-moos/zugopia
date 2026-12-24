@@ -15,6 +15,8 @@ from shapely.geometry import Polygon, Point, LineString, box as shp_box
 from shapely.ops import unary_union, polygonize, split as shp_split
 from shapely.strtree import STRtree
 from shapely import constrained_delaunay_triangles
+import hero_extras as HX
+import tall_windows as TW
 import region as R
 from build_av_structures import build_av_structures, push_quad, subdivide_ring
 
@@ -24,6 +26,7 @@ RAW_DIR = R.RAW_DIR
 OUT_DIR = R.OUT_DIR
 CHUNK_DIR = R.CHUNK_DIR
 os.makedirs(CHUNK_DIR, exist_ok=True)
+CITYGML_DIR = os.path.join(R.RAW_DIR, "citygml")  # bake_heroes.py points this at a cut-down copy
 
 E_MIN, E_MAX, N_MIN, N_MAX = R.E_MIN, R.E_MAX, R.N_MIN, R.N_MAX
 ORIGIN_E, ORIGIN_N = R.ORIGIN_E, R.ORIGIN_N
@@ -2184,6 +2187,12 @@ def footprint_polygons(roof_rings, wall_rings, open_parts=()):
     return _clean_footprint(roof_fp), "roof"
 
 
+def outline_length(roof_rings):
+    """Length of the roof outline (m), good enough to tell how much wall a building has."""
+    fp = _roof_footprint(roof_rings)
+    return sum(p.exterior.length for p in _polys(fp)) if fp is not None else 0.0
+
+
 def _roof_footprint(roof_rings):
     polys = []
     for ring in roof_rings:
@@ -2330,7 +2339,8 @@ def load_hero_defs():
         return {str(k): v for k, v in (json.load(f).get("heroes") or {}).items() if v.get("map", "zug") == R.HERO_MAP}
 
 
-HERO_KEYS = ("sign", "rink", "flags", "door", "banners", "towerFlag", "clock", "finial", "landmark")
+HERO_KEYS = ("sign", "rink", "flags", "door", "banners", "towerFlag", "clock", "finial", "look", "letters", "crest", "sundial", "rose", "mural", "canopies", "portico",
+             "pediment", "turrets", "bands", "steppedGable", "quoins", "timber", "dome", "lantern", "belfry", "windows", "landmark")
 # A tower gets clock faces only if its sides are this wide (m)
 CLOCK_TOWER_SIDE = (2.5, 14.0)
 
@@ -2356,34 +2366,28 @@ def hero_roof_extras(rec, extras, roof_rings, body, sample_h, lake_level):
                     break
         rec["towerFlag"] = {"pts": [[round(v, 2) for v in t] for t in tops], "colors": extras["towerFlag"].get("colors") or ["#ffffff"]}
     if "finial" in extras:
-        rec["finial"] = {"x": round(apex[0], 2), "y": round(apex[1], 2), "z": round(apex[2], 2), "kind": extras["finial"].get("kind", "orb")}
-    if "clock" in extras:
-        gnd = sample_h(apex[0], apex[2])
-        cut = gnd + 0.55 * (apex[1] - gnd)
-        high = [(Polygon([(q[0], q[2]) for q in ring]).buffer(0), min(q[1] for q in ring)) for ring in rings if len(ring) >= 4 and min(q[1] for q in ring) >= cut]
-        high = [(g, y) for g, y in high if g.area > 0.05]
-        tower = None
-        for g in (_polys(unary_union([g for g, _ in high]).buffer(0.05)) if high else []):
-            if g.buffer(0.6).contains(Point(apex[0], apex[2])):
-                tower = g
-        if tower is None:
+        if "face" in extras["finial"]:      # a flat top: the middle of its edge on that side
+            c = HX.COMPASS[extras["finial"]["face"]]
+            top = [q for q in pts if q[1] > apex[1] - 0.15]
+            far = max(q[0] * c[0] + q[2] * c[1] for q in top)
+            edge = [q for q in top if q[0] * c[0] + q[2] * c[1] > far - 0.35 * (far - min(q[0] * c[0] + q[2] * c[1] for q in top))]
+            apex = (sum(q[0] for q in edge) / len(edge) - 0.3 * c[0], apex[1], sum(q[2] for q in edge) / len(edge) - 0.3 * c[1])
+        rec["finial"] = {"x": round(apex[0], 2), "y": round(apex[1], 2), "z": round(apex[2], 2), "kind": extras["finial"].get("kind", "orb"),
+                         **{k: extras["finial"][k] for k in ("size", "color") if k in extras["finial"]}}
+    if "clock" in extras and "face" not in extras["clock"]:     # (a dial on one wall: hero_extras.wall_clock)
+        hit = HX.tower_sides(rings, apex, sample_h, CLOCK_TOWER_SIDE)
+        if hit is None:
             print(f"[heroes] {rec['egid']}: no tower found under the highest roof point, no clock")
             return
-        eave = min(y for g, y in high if g.intersects(tower))
-        rect = tower.minimum_rotated_rectangle
-        c = list(rect.exterior.coords)[:4]
+        _, eave, sides = hit
+        drop = float(extras["clock"].get("drop", 0.7))   # gap between the tower's eave and the dial
         faces = []
-        for i in range(4):
-            a, b = c[i], c[(i + 1) % 4]
-            w = math.hypot(b[0] - a[0], b[1] - a[1])
-            if not (CLOCK_TOWER_SIDE[0] <= w <= CLOCK_TOWER_SIDE[1]):
+        only = [HX.COMPASS[c] for c in extras["clock"].get("faces", [])]   # dials on these sides only
+        for mx, mz, yaw, w in sides:
+            if only and not any(math.sin(yaw) * c[0] + math.cos(yaw) * c[1] > 0.7 for c in only):
                 continue
-            mx, mz = 0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])
-            nx, nz = mx - rect.centroid.x, mz - rect.centroid.y
-            nl = math.hypot(nx, nz) + 1e-9
-            nx, nz = nx / nl, nz / nl
             r = min(1.7, 0.36 * w)
-            faces.append([round(mx + nx * 0.18, 2), round(eave - r - 0.7, 2), round(mz + nz * 0.18, 2), round(math.atan2(nx, nz), 4), round(r, 2)])
+            faces.append([round(mx + math.sin(yaw) * 0.18, 2), round(eave - r - drop, 2), round(mz + math.cos(yaw) * 0.18, 2), round(yaw, 4), round(r, 2)])
         if faces:
             rec["clock"] = {"faces": faces}
         else:
@@ -2419,6 +2423,11 @@ def hero_record(egid, spec, roof_rings, wall_rings, body_polys, sample_h, lake_l
     extras = spec.get("extras") or {}
     rec = {"egid": egid, "name": spec.get("name", "")}
     body = unary_union(body_polys)
+    # Bounding box (centre, half size) of each collider footprint: the game's tag of the building the extras belong to
+    rec["fp"] = [[round(0.5 * (b[0] + b[2]), 2), round(0.5 * (b[1] + b[3]), 2), round(0.5 * (b[2] - b[0]), 2), round(0.5 * (b[3] - b[1]), 2)]
+                 for b in (p.bounds for p in body_polys)]
+    if spec.get("look"):
+        rec["look"] = spec["look"]
     roof_fp = _roof_footprint(roof_rings)
     canopy = None
     if roof_fp is not None:
@@ -2459,6 +2468,14 @@ def hero_record(egid, spec, roof_rings, wall_rings, body_polys, sample_h, lake_l
         front = {"x": mx, "z": mz, "nx": nx, "nz": nz, "dx": dx, "dz": dz, "len": length, "gnd": gnd, "top": max(ys)}
         front_strict = need_street
     hero_landmark(rec, spec, body, front, sample_h)
+    if any(k in extras for k in HX.KEYS) or "face" in extras.get("clock", {}):
+        local = [[[(p[0] - ORIGIN_E, p[2] - lake_level, -(p[1] - ORIGIN_N)) for p in ring] for ring in rings] for rings in (roof_rings, wall_rings)]
+        shape = HX.HeroShape(local[0], local[1], body, sample_h)
+        for x, y, z, _, r in rec.get("clock", {}).get("faces", []):
+            shape.block(x, z, y, r, r)
+        if "spireFrom" in rec.get("look", {}):     # metres above the ground -> world height
+            rec["look"] = {**{k: v for k, v in rec["look"].items() if k != "spireFrom"}, "spireY": round(shape.datum + rec["look"]["spireFrom"], 2)}
+        HX.facade_extras(rec, extras, shape, front, local[0], max((q for ring in local[0] for q in ring), key=lambda q: q[1]))
     if front is None:
         print(f"[heroes] {egid} {rec['name']}: no entrance wall found; " + ", ".join(k for k in HERO_KEYS if k in rec))
         return rec
@@ -2708,7 +2725,7 @@ def emit_posts(ch, outline, roof_y_at, sample_h, av):
     return n_posts
 
 
-# Window records per building / per wall face, and the two ground-floor styles (0-2 are window styles)
+# Window records per building / per wall face (tall and long buildings: tall_windows.py), and the two ground-floor styles (0-2 are window styles)
 MAX_WINDOWS = 180
 MAX_COLUMNS = 14
 WIN_SHOP = 3
@@ -2752,7 +2769,7 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
     gwr_by_egid, gwr_spatial = load_gwr_lookup()
     gwr_matched = 0
     # every swissBUILDINGS3D sheet cached for this map (buildings outside the world are skipped below)
-    gml_files = sorted(glob.glob(os.path.join(RAW_DIR, "citygml", "*.gml")))
+    gml_files = sorted(glob.glob(os.path.join(CITYGML_DIR, "*.gml")))
     # Monuments with a hand-built model in the game (regions.json 'monuments'): found by EGID or by a
     # tall building at their LV95 position; 'replace' leaves the surveyed building out of the chunk.
     monument_defs = [(key, md, lv95_to_local(float(md["e"]), float(md["n"]))) for key, md in R.CFG.get("monuments", {}).items()]
@@ -3073,6 +3090,10 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
             has_shops = not is_site and not is_sacral and (gwr_kat == 1030 or gwr_klas in (1211, 1230))
             placed_door = False
             win_used = 0
+            # High-rises and long blocks get their windows facade by facade, up to the roof (after the loop)
+            vis_tall = max_elev - lake_level - max(bldg_base_y, sample_h(lx, lz))
+            tall_floor_h, tall_rows = TW.storeys(gwr_floors, vis_tall, win_style == 2, "Hochhaus" in obj_art)
+            is_tall = not is_castle_wall and not is_site and TW.applies(obj_art, is_sacral, outline_length(roof_rings), vis_tall, tall_floor_h, tall_rows)
 
             for ring in wall_rings:
                 lpts = [to_l3(p) for p in ring]
@@ -3119,7 +3140,7 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                         front = (edge_len, mx_p + snx * 0.2, min(w_max_y - 1.3, s_gnd + 6.5), mz_p + snz * 0.2, math.atan2(snx, snz))
 
                 # Never place apartment windows or doors on medieval defensive castle/city walls ('Mauer gross')!
-                if not is_castle_wall and not is_site and win_used < MAX_WINDOWS and edge_len >= 4.2 and w_h >= 3.2:
+                if not is_tall and not is_castle_wall and not is_site and win_used < MAX_WINDOWS and edge_len >= 4.2 and w_h >= 3.2:
                     dx = (p_end[0] - p_start[0]) / edge_len
                     dz = (p_end[2] - p_start[2]) / edge_len
                     nx, nz = dz, -dx
@@ -3213,6 +3234,16 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                 fps = [shp_box(lx - span_x * 0.5, lz - span_z * 0.5, lx + span_x * 0.5, lz + span_z * 0.5)]
             for fp in fps:
                 add_collider(chunks, fp)
+            if is_tall:
+                loc = [[[(p[0] - ORIGIN_E, p[2] - lake_level, -(p[1] - ORIGIN_N)) for p in ring] for ring in rings] for rings in (draw_rings, wall_rings)]
+                t_wins, t_doors = TW.place(HX.HeroShape(loc[0], loc[1], unary_union(fps), sample_h), win_style, tall_floor_h, tall_rows,
+                                           gwr_klas in (1121, 1122, 1130) or gwr_kat in (1020, 1030), has_shops, faces_street)
+                for rec_w in t_wins:
+                    ch["windows"].extend(rec_w)
+                for rec_d in t_doors:
+                    ch["doors"].extend(rec_d)
+                roof_stats["tall"] = roof_stats.get("tall", 0) + 1
+                roof_stats["tall_recs"] = roof_stats.get("tall_recs", 0) + len(t_wins)
             hero_key = egid if egid in hero_defs else gid
             if hero_key in hero_defs:
                 heroes_out.append(hero_record(hero_key, hero_defs[hero_key], roof_rings, wall_rings, fps, sample_h, lake_level, faces_street))
@@ -3273,6 +3304,7 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
           f"{roof_stats['parts']} multi-part buildings; {roof_stats['sites']} construction sites")
     print(f"[roofs] left as roof over underground buildings: {roof_stats['ug_high_m2']:.0f} m2 more than 2.5 m above ground (cantilevers), {roof_stats['ug_small_m2']:.0f} m2 in slivers < 25 m2; "
           f"{roof_stats['open_low']} wall-less roofs below 2 m skipped, {roof_stats['open_noposts']} open roof pieces without any post; {len(station_fronts)} station fronts")
+    print(f"[windows] {roof_stats.get('tall', 0)} tall or long buildings glazed facade by facade ({roof_stats.get('tall_recs', 0)} records)")
     print(f"[colliders] exact building footprints: {fp_stats.get('walls', 0)} from drawn wall lines, {fp_stats.get('roof', 0)} from roof outline (walls not closed)")
     return active_chunks, monuments, station_canopies, station_fronts, heroes_out
 

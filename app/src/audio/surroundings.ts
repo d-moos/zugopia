@@ -223,7 +223,7 @@ export { smooth };
 export function bellTowers(manifest: WorldManifest): { x: number; z: number }[] {
   const out: { x: number; z: number }[] = [];
   for (const h of manifest.heroes ?? []) {
-    const top = h.finial && h.finial.kind !== "orb" ? h.finial : null;
+    const top = h.finial && (h.finial.kind === "cross" || h.finial.kind === "cock") ? h.finial : null;
     const face = h.clock?.faces[0];
     if (top) out.push({ x: top.x, z: top.z });
     else if (face) out.push({ x: face[0], z: face[2] });

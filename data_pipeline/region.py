@@ -7,6 +7,7 @@ folder from here instead of repeating them:
 Maps are declared in regions.json. Importing this module removes `--region <id>` from sys.argv (so
 argparse scripts need no extra option) and exports ZUGOPIA_REGION, so child processes build the same map.
 ZUGOPIA_OUT=<dir> redirects the output folder (used to build a map into a scratch folder and diff it).
+ZUGOPIA_RAW=<dir> reads the raw data from elsewhere (a git worktree has none: point it at the main checkout's).
 
 Local metres:  x = E - ORIGIN_E,  z = -(N - ORIGIN_N),  y = height a.s.l. - lake level (datum).
 """
@@ -52,7 +53,7 @@ CHUNK_SIZE = 500.0
 CX_RANGE = range(int(math.floor(MIN_X / CHUNK_SIZE)), int(math.ceil(MAX_X / CHUNK_SIZE)))
 CZ_RANGE = range(int(math.floor(MIN_Z / CHUNK_SIZE)), int(math.ceil(MAX_Z / CHUNK_SIZE)))
 
-RAW_ROOT = os.path.join(HERE, "raw")
+RAW_ROOT = os.environ.get("ZUGOPIA_RAW") or os.path.join(HERE, "raw")
 RAW_DIR = os.path.join(RAW_ROOT, CFG["raw"]) if CFG.get("raw") else RAW_ROOT
 TAG = CFG.get("tag", "")
 OUT_DIR = os.environ.get("ZUGOPIA_OUT") or os.path.join(ROOT, "app", "public", "data", CFG["out"])

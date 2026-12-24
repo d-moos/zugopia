@@ -23,10 +23,69 @@ export interface RailTrack {
   pts: [number, number, number][];
 }
 
+/** One set of hero windows: [x, y, z, yaw, width, height] of each pane (strip: of each unbroken row, `pane` m per pane). */
+export interface HeroWindows {
+  style: "rect" | "arched" | "lancet" | "strip" | "slit";
+  pts: [number, number, number, number, number, number][];
+  pane?: number;
+  frame?: string;
+  band?: string;
+  glass?: string;
+  shutters?: string;
+}
+
+/** True colours and materials of a hero building, put over what the pipeline guessed (chunkManager.ts). */
+export interface HeroLook {
+  /** plaster | ashlar | brick | timber | render, and its colour. */
+  wall?: { mat?: string; color?: string };
+  /** tile | slate | flat | metal, and its colour. */
+  roof?: { mat?: string; color?: string };
+  /** Colour of the steep faces (spire, tower roof) if it differs from the main roof. */
+  spire?: string;
+  /** World height above which every roof face takes the `spire` colour (flared foot of a turret). */
+  spireY?: number;
+  /** Colour of the eave and verge boards. */
+  trim?: string;
+  /** Shutter colour, or false for none. */
+  shutters?: string | false;
+  /** false: the guessed windows and shop fronts are left out (it has a `windows` extra instead). */
+  windows?: boolean;
+  /** false: the guessed doors and glazed entrances are left out as well. */
+  doors?: boolean;
+}
+
 /** One hero building: where its extras go (`yaw` = outward normal of the entrance wall). */
 export interface HeroRecord {
   egid: string;
   name: string;
+  /** Bounding box of each footprint polygon [centre x, centre z, half x, half z]: the building tag of its extras. */
+  fp?: [number, number, number, number][];
+  look?: HeroLook;
+  // Facade extras, placed by data_pipeline/hero_extras.py and drawn by heroFacades.ts. `side` turns the wall
+  // coordinate u into the drawing's x (which runs to the right, seen from outside).
+  windows?: HeroWindows[];
+  /** Wall zones in another colour: outline per wall as [x along the wall, y]. */
+  bands?: { zones: { x: number; z: number; yaw: number; pts: [number, number][] }[]; color: string; raised: boolean }[];
+  /** Per step [u0, u1, y0, y1]; `over` = overhang of the roof beyond the gable wall. */
+  steppedGable?: { gables: { x: number; z: number; yaw: number; side: number; over: number; steps: [number, number, number, number][] }[]; color?: string; cap?: string };
+  /** [x, z, yaw, y0, y1, inward x, inward z] per corner. */
+  quoins?: { pts: [number, number, number, number, number, number, number][]; color: string };
+  /** Beams as [u0, y0, u1, y1]. */
+  timber?: { walls: { x: number; z: number; yaw: number; side: number; seg: [number, number, number, number][] }[]; color: string };
+  pediment?: { kind: "triangle" | "arch"; x: number; y: number; z: number; yaw: number; w: number; h: number; base: number; color: string; field?: string; bay?: boolean; attic?: number; oval?: boolean }[];
+  portico?: { x: number; y: number; z: number; yaw: number; w: number; h: number; depth: number; count: number; color: string }[];
+  /** [x, foot y, z, eave y] per turret. */
+  turrets?: { pts: [number, number, number, number][]; r: number; color: string; roof: string; spire: number }[];
+  dome?: { x: number; y: number; z: number; r: number; h: number; color: string };
+  lantern?: { x: number; y: number; z: number; r: number; h: number; color: string; roof: string };
+  belfry?: { pts: [number, number, number, number, number, number][]; style: string; frame: string };
+  rose?: { x: number; y: number; z: number; yaw: number; r: number; color: string }[];
+  mural?: { x: number; y: number; z: number; yaw: number; w: number; h: number }[];
+  /** [x, y, z, yaw, width] of each small roof. */
+  canopies?: { pts: [number, number, number, number, number][]; depth: number; roof: string; beam: string }[];
+  sundial?: { x: number; y: number; z: number; yaw: number; size: number; color: string }[];
+  crest?: { x: number; y: number; z: number; yaw: number; size: number; colors: string[] }[];
+  letters?: { text: string; color: string; x: number; y: number; z: number; yaw: number; w: number; h: number; above?: boolean }[];
   sign?: { text: string; bg: string; fg: string; x: number; y: number; z: number; yaw: number; len: number };
   rink?: { x: number; y: number; z: number; yaw: number; len: number; w: number };
   flags?: { pts: [number, number, number][]; colors: string[] };
@@ -37,7 +96,7 @@ export interface HeroRecord {
   /** Clock faces on the sides of the tower: [x, y, z, yaw, radius]. */
   clock?: { faces: [number, number, number, number, number][] };
   /** Gilded ornament on the very top of the roof. */
-  finial?: { x: number; y: number; z: number; kind: "cock" | "cross" | "orb" };
+  finial?: { x: number; y: number; z: number; kind: "cock" | "cross" | "orb" | "vane"; size?: number; color?: string };
   /** Named place of the map (maps.json). */
   landmark?: { id: string; name: string; x: number; z: number };
   /** Entrance of the hero's interior (content/interiors/<interior>.json), in front of the entrance wall. */

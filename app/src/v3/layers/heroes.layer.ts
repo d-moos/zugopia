@@ -1,6 +1,10 @@
 import * as THREE from "three";
 import type { WorldLayer } from "./index";
+import { buildHeroFacade, disposeHeroFacade, tagWithBuilding } from "../heroFacades";
 import type { HeroRecord } from "../types";
+import { hudLive } from "../../ui/hud/hudBridge";
+import type { ChunkManager } from "../chunkManager";
+import { releaseAfterUpload } from "../releaseGeometry";
 
 /**
  * Hand-made extras of hero buildings (manifest.heroes).
@@ -238,15 +242,28 @@ function buildFinial(f: NonNullable<HeroRecord["finial"]>): THREE.Object3D {
   const g = new THREE.Group();
   g.name = "hero-finial";
   g.position.set(f.x, f.y, f.z);
-  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 10), GOLD);
+  g.scale.setScalar(f.size ?? 1);
+  const mat = f.color ? new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.6 }) : GOLD;
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(f.color ? 0.12 : 0.5, 12, 10), mat);
   orb.position.y = 0.3;
-  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 2.4, 7), GOLD);
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 2.4, 7), mat);
   rod.position.y = 1.5;
   g.add(orb, rod);
   if (f.kind === "cross") {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.2, 0.2), GOLD);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.2, 0.2), mat);
     bar.position.y = 2.1;
     g.add(bar);
+  } else if (f.kind === "vane") {
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.7, 0.06), new THREE.MeshStandardMaterial({ color: "#f6f8fb", roughness: 0.6 }));
+    flag.geometry.translate(-0.6, 0, 0); // turned like the weathercocks: the cloth trails behind the rod
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.24, 0.08), new THREE.MeshStandardMaterial({ color: "#1e6fc0", roughness: 0.6 }));
+    bar.geometry.translate(-0.6, 0, 0);
+    const vane = new THREE.Group();
+    vane.position.y = 2.3;
+    vane.add(flag, bar);
+    vane.traverse((o) => (o.name = "hero-finial"));
+    g.add(vane);
+    weathercocks.push(vane);
   } else if (f.kind === "cock") {
     const cock = new THREE.Group();
     cock.position.y = 2.9;
@@ -311,6 +328,46 @@ function buildBanners(b: NonNullable<HeroRecord["banners"]>): THREE.Object3D {
   return g;
 }
 
+/** A hero is only shown while the chunk with its walls is loaded. Its facade (up to 100,000 vertices) is built then, and freed again after. */
+interface PlacedHero {
+  hero: HeroRecord;
+  group: THREE.Group;
+  x: number;
+  z: number;
+  facade: THREE.Group | null | undefined;
+}
+const placed: PlacedHero[] = [];
+let chunks: ChunkManager | null = null;
+let nextCheck = 0;
+/** Time (ms) one check may spend on building facades; at least one is built. */
+const BUILD_BUDGET = 6;
+
+function streamFacades(cm: ChunkManager) {
+  const wanted: { p: PlacedHero; d: number }[] = [];
+  for (const p of placed) {
+    const here = cm.isLoadedAt(p.x, p.z);
+    p.group.visible = here;
+    if (here && p.facade === undefined) wanted.push({ p, d: Math.hypot(p.x - hudLive.x, p.z - hudLive.z) });
+    if (!here && p.facade !== undefined) {
+      if (p.facade) {
+        p.group.remove(p.facade);
+        disposeHeroFacade(p.facade);
+      }
+      p.facade = undefined;
+    }
+  }
+  wanted.sort((a, b) => a.d - b.d);
+  const start = performance.now();
+  for (const { p } of wanted) {
+    p.facade = buildHeroFacade(p.hero, cm.glass);
+    if (p.facade) {
+      releaseAfterUpload(p.facade);
+      p.group.add(p.facade);
+    }
+    if (performance.now() - start > BUILD_BUDGET) break;
+  }
+}
+
 const flagCloths: THREE.Mesh[] = [];
 const towerCloths: THREE.Mesh[] = [];
 const weathercocks: THREE.Object3D[] = [];
@@ -318,15 +375,17 @@ const bannerCloths: THREE.Object3D[] = [];
 
 const layer: WorldLayer = {
   name: "heroes",
-  install({ manifest }) {
+  install({ manifest, chunkManager }) {
     const heroes = manifest.heroes || [];
     if (!heroes.length) return;
+    chunks = chunkManager;
     const root = new THREE.Group();
     root.name = "layer:heroes";
     for (const h of heroes) {
       const hg = new THREE.Group();
       hg.name = `hero:${h.name || h.egid}`;
-      if (h.sign) hg.add(buildSign(h.sign));
+      const fixed = new THREE.Group(); // parts on the building itself: they fade together with it
+      if (h.sign) fixed.add(buildSign(h.sign));
       if (h.rink) hg.add(buildRink(h.rink));
       if (h.flags) {
         const { obj, cloths } = buildFlags(h.flags);
@@ -335,17 +394,26 @@ const layer: WorldLayer = {
       }
       if (h.towerFlag) {
         const { obj, cloths } = buildTowerFlags(h.towerFlag);
-        hg.add(obj);
+        fixed.add(obj);
         towerCloths.push(...cloths);
       }
-      if (h.clock) hg.add(buildClock(h.clock));
-      if (h.finial) hg.add(buildFinial(h.finial));
-      if (h.banners) hg.add(buildBanners(h.banners));
+      if (h.clock) fixed.add(buildClock(h.clock));
+      if (h.finial) fixed.add(buildFinial(h.finial));
+      if (h.banners) fixed.add(buildBanners(h.banners));
+      if (fixed.children.length) {
+        tagWithBuilding(h, fixed);
+        hg.add(fixed);
+      }
+      if (h.fp?.length) placed.push({ hero: h, group: hg, x: h.fp[0][0], z: h.fp[0][1], facade: undefined });
       root.add(hg);
     }
     return root;
   },
   update(elapsed) {
+    if (chunks && elapsed >= nextCheck) {
+      nextCheck = elapsed + 0.1;
+      streamFacades(chunks);
+    }
     // Flags swing gently around their pole
     for (let i = 0; i < flagCloths.length; i++) {
       flagCloths[i].rotation.y = 0.6 + Math.sin(elapsed * 1.3 + i * 1.7) * 0.35;

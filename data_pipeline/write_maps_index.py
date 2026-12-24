@@ -22,7 +22,7 @@ APP_DATA = os.path.join(HERE, "..", "app", "public", "data")
 OUT_JSON = os.path.join(HERE, "..", "app", "src", "maps.json")
 CHUNK = 500.0
 # Stations / landings closer than this to an earlier landmark are left out
-STOP_LANDMARK_GAP = 220.0
+STOP_LANDMARK_GAP = 180.0
 
 
 def slug(name):
