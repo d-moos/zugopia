@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { GlobalTerrainSampler, type WorldManifest } from "./types";
 import { MAP, type MapOrbit } from "../maps";
 import { createPBRFlagstones } from "../pbrTextures";
+import { quayRuns, type QuaySection } from "./quay";
+import { whenSurveyed } from "./surveyed";
 
 export interface HeroZoneSystem {
   group: THREE.Group;
@@ -83,36 +85,10 @@ export function buildHeroZone(sampler: GlobalTerrainSampler, manifest: WorldMani
     roughness: 0.15,
   });
 
-  const rawQuay: { x: number; y: number; z: number }[] = [];
-  const quay = ambience.quay;
-  for (let z = quay ? quay.z[0] : 0; quay && z <= quay.z[1]; z += 3.2) {
-    for (let x = quay.x[0]; x <= quay.x[1]; x += 1.2) {
-      const h = sampler.sample(x, z);
-      if (h >= 0.36) {
-        rawQuay.push({ x, y: Math.min(2.2, h), z });
-        break;
-      }
-    }
-  }
-
-  // Split into continuous shoreline runs & apply 5-tap smoothing so the stone quay forms a seamless curved seawall!
-  const runs: { x: number; y: number; z: number }[][] = [];
-  let curRun: { x: number; y: number; z: number }[] = [];
-  for (const pt of rawQuay) {
-    if (curRun.length > 0) {
-      const prev = curRun[curRun.length - 1];
-      if (Math.abs(pt.z - prev.z) > 6.5 || Math.abs(pt.x - prev.x) > 14.0) {
-        if (curRun.length >= 4) runs.push(curRun);
-        curRun = [];
-      }
-    }
-    curRun.push(pt);
-  }
-  if (curRun.length >= 4) runs.push(curRun);
-
-  const smoothQuayPts: { x: number; y: number; z: number; nx: number; nz: number }[] = [];
+  const smoothQuayPts: QuaySection[] = [];
   const qPos: number[] = [];
   const qUv: number[] = [];
+  const paving: number[] = []; // top faces only, for the player's feet
 
   const pushQ = (
     ax: number, ay: number, az: number, au: number, av: number,
@@ -124,63 +100,41 @@ export function buildHeroZone(sampler: GlobalTerrainSampler, manifest: WorldMani
     qUv.push(au, av, bu, bv, cu, cv, au, av, cu, cv, du, dv);
   };
 
+  // Outer lake face -> top coping promenade slab -> inner lip, from section to section
+  let runs: QuaySection[][] = [];
+  if (ambience.quay) whenSurveyed((walls) => (runs = quayRuns(sampler, ambience.quay!, walls, manifest.meta.chunkSize)));
   for (const run of runs) {
-    const sm = run.map((pt, i) => {
-      let sx = 0, sy = 0, cnt = 0;
-      for (let k = -2; k <= 2; k++) {
-        const q = run[Math.max(0, Math.min(run.length - 1, i + k))];
-        sx += q.x;
-        sy += q.y;
-        cnt++;
-      }
-      return { x: sx / cnt, y: sy / cnt, z: pt.z };
-    });
-
     let arc = 0;
-    for (let i = 0; i < sm.length; i++) {
-      const prev = sm[Math.max(0, i - 1)];
-      const next = sm[Math.min(sm.length - 1, i + 1)];
-      const tx = next.x - prev.x;
-      const tz = next.z - prev.z;
-      const tl = Math.hypot(tx, tz) + 1e-6;
-      // Lake Zug is to the WEST (-X); as z increases southward (+Z), outward normal toward lake is (-tz/tl, tx/tl)
-      const nx = -tz / tl;
-      const nz = tx / tl;
-      smoothQuayPts.push({ x: sm[i].x, y: sm[i].y, z: sm[i].z, nx, nz });
-
-      if (i < sm.length - 1) {
-        const p0 = sm[i];
-        const p1 = sm[i + 1];
-        const next2 = sm[Math.min(sm.length - 1, i + 2)];
-        const tx1 = next2.x - p0.x;
-        const tz1 = next2.z - p0.z;
-        const tl1 = Math.hypot(tx1, tz1) + 1e-6;
-        const nx1 = -tz1 / tl1;
-        const nz1 = tx1 / tl1;
-
-        const segL = Math.hypot(p1.x - p0.x, p1.z - p0.z);
-        const u0 = arc * 0.28;
-        const u1 = (arc + segL) * 0.28;
-        arc += segL;
-
-        // Outer lake face (x + nx * 1.45) -> Top coping promenade slab (width 3.2m) -> Inner lip
-        const ox0 = p0.x + nx * 1.45, oz0 = p0.z + nz * 1.45;
-        const ox1 = p1.x + nx1 * 1.45, oz1 = p1.z + nz1 * 1.45;
-        const ix0 = p0.x - nx * 1.75, iz0 = p0.z - nz * 1.75;
-        const ix1 = p1.x - nx1 * 1.75, iz1 = p1.z - nz1 * 1.75;
-        const top0 = p0.y + 0.24;
-        const top1 = p1.y + 0.24;
-        const bot = -1.2;
-
-        // Top continuous coping promenade walk
-        pushQ(ox0, top0, oz0, u0, 0, ox1, top1, oz1, u1, 0, ix1, top1, iz1, u1, 0.9, ix0, top0, iz0, u0, 0.9);
-        // Lake-facing vertical stone seawall
-        pushQ(ox1, bot, oz1, u1, 0, ox0, bot, oz0, u0, 0, ox0, top0, oz0, u0, 0.7, ox1, top1, oz1, u1, 0.7);
+    const edge = (s: QuaySection, off: number): [number, number] => [s.x - s.nx * off, s.z - s.nz * off];
+    const bot = -1.2;
+    run.forEach((p0, i) => {
+      smoothQuayPts.push(p0);
+      const [ox0, oz0] = edge(p0, p0.outer);
+      const [ix0, iz0] = edge(p0, p0.inner);
+      const top0 = p0.top;
+      const u0 = arc * 0.28;
+      if (i === 0 || i === run.length - 1) {
+        // End face
+        const w = (p0.inner - p0.outer) * 0.28;
+        pushQ(ox0, bot, oz0, 0, 0, ix0, bot, iz0, w, 0, ix0, top0, iz0, w, 0.7, ox0, top0, oz0, 0, 0.7);
       }
-    }
+      if (i === run.length - 1) return;
+      const p1 = run[i + 1];
+      const [ox1, oz1] = edge(p1, p1.outer);
+      const [ix1, iz1] = edge(p1, p1.inner);
+      const top1 = p1.top;
+      arc += Math.hypot(p1.x - p0.x, p1.z - p0.z);
+      const u1 = arc * 0.28;
+      // Top continuous coping promenade walk
+      pushQ(ox0, top0, oz0, u0, 0, ox1, top1, oz1, u1, 0, ix1, top1, iz1, u1, 0.9, ix0, top0, iz0, u0, 0.9);
+      paving.push(ox0, top0, oz0, ox1, top1, oz1, ix1, top1, iz1, ox0, top0, oz0, ix1, top1, iz1, ix0, top0, iz0);
+      // Lake-facing vertical stone seawall
+      pushQ(ox1, bot, oz1, u1, 0, ox0, bot, oz0, u0, 0, ox0, top0, oz0, u0, 0.7, ox1, top1, oz1, u1, 0.7);
+    });
   }
 
   if (qPos.length > 0) {
+    sampler.addFooting(paving);
     const qGeo = new THREE.BufferGeometry();
     qGeo.setAttribute("position", new THREE.Float32BufferAttribute(qPos, 3));
     qGeo.setAttribute("uv", new THREE.Float32BufferAttribute(qUv, 2));
@@ -193,8 +147,23 @@ export function buildHeroZone(sampler: GlobalTerrainSampler, manifest: WorldMani
     qMesh.receiveShadow = true;
     group.add(qMesh);
 
-    const bollardPts = smoothQuayPts.filter((_, i) => i % 3 === 0);
-    const lampPts = smoothQuayPts.filter((_, i) => i % 7 === 0);
+    // (counted from row 2, which keeps the lamps of the start view); bollards only where the quay is the edge,
+    // and not under a bank or in the foot of a lamp on a narrow strip
+    const groundAt = (s: QuaySection, off: number) =>
+      sampler.sampleRenderedMesh(s.x - s.nx * off, s.z - s.nz * off, manifest.meta.chunkSize);
+    // Lamps stand near the inner edge, or further out where a bank covers the paving there
+    const lampPts: { s: QuaySection; off: number }[] = [];
+    for (const s of smoothQuayPts) {
+      if (s.row % 7 !== 2) continue;
+      let off = s.inner - 0.6;
+      while (off > s.outer + 0.5 && groundAt(s, off) > s.top) off -= 0.2;
+      if (off > s.outer + 0.5 || off === s.inner - 0.6) lampPts.push({ s, off });
+    }
+    const bollardPts = smoothQuayPts.filter(
+      (s) =>
+        s.row % 3 === 2 && !s.walled && groundAt(s, s.outer + 0.4) < s.top + 0.1 &&
+        !lampPts.some((l) => l.s === s && l.off - s.outer < 1.4)
+    );
 
     const bGeo = new THREE.CylinderGeometry(0.17, 0.21, 0.68, 8);
     bGeo.translate(0, 0.34, 0);
@@ -212,14 +181,14 @@ export function buildHeroZone(sampler: GlobalTerrainSampler, manifest: WorldMani
     pInst.castShadow = true;
 
     bollardPts.forEach((pt, idx) => {
-      dummy.position.set(pt.x + pt.nx * 1.05, pt.y + 0.22, pt.z + pt.nz * 1.05);
+      dummy.position.set(pt.x - pt.nx * (pt.outer + 0.4), pt.top - 0.02, pt.z - pt.nz * (pt.outer + 0.4));
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       bInst.setMatrixAt(idx, dummy.matrix);
     });
-    lampPts.forEach((pt, idx) => {
-      dummy.position.set(pt.x - pt.nx * 1.15, pt.y + 0.18, pt.z - pt.nz * 1.15);
+    lampPts.forEach(({ s, off }, idx) => {
+      dummy.position.set(s.x - s.nx * off, s.top - 0.06, s.z - s.nz * off);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();

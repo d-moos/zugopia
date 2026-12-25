@@ -37,6 +37,7 @@ from shapely.prepared import prep
 from shapely.strtree import STRtree
 
 from _common import CHUNK, CHUNK_DIR, ORIGIN_E, ORIGIN_N, OUT_DIR, R, load_raw, min_rect, rect_axes, ring_local
+from map_box import clip_line
 
 SIZE = 512
 SUPER = 2  # rasterise at 2x for sub-texel distances
@@ -341,7 +342,9 @@ def marking_dashes(axes, carriageway, junctions, jtree):
             if len(junctions) and jtree.query([(p.x + q.x) / 2, (p.y + q.y) / 2])[0] < 11.0:
                 continue
             if inside.contains(p) and inside.contains(q):
-                dashes.append([round(p.x, 2), round(p.y, 2), round(q.x, 2), round(q.y, 2)])
+                # (the cached roads run on past the map, where no ground is drawn)
+                for a1, b1 in clip_line([(round(p.x, 2), round(p.y, 2)), (round(q.x, 2), round(q.y, 2))]):
+                    dashes.append([*a1, *b1])
     return dashes
 
 
@@ -377,6 +380,7 @@ def main():
     junctions, jtree = junction_tree(axes)
     dashes = marking_dashes(axes, car, junctions, jtree)
     zebra, kinds = crossings(axes, car, av["island"], bus_stops(), all_tree, jtree)
+    zebra = [c for c in zebra if R.in_world(c[0], c[1], -max(2.0, 0.5 * c[3]))]
     os.makedirs(OUT_DIR, exist_ok=True)
     with open(os.path.join(OUT_DIR, "roadmarks.json"), "w", encoding="utf-8") as f:
         json.dump({"dashes": dashes, "crossings": zebra}, f, separators=(",", ":"))

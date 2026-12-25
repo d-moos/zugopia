@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { GlobalTerrainSampler, WorldManifest } from "./types";
+import { GlobalTerrainSampler, TERRAIN_CHUNK_SEGS, WorldManifest } from "./types";
 import { applyOcclusionCutoutToObject } from "./occlusionCutout";
 import { buildStreams } from "./streams";
 import { createClockFaceTexture, createPlasterTexture, createZytturmRoofTexture } from "../textures";
@@ -446,6 +446,7 @@ function buildLandmarkAccents(
     [-476, -586],
     [-475, -608],
   ].forEach(([px, pz], idx) => {
+    if (sampler.standOnDrawn(px, pz, -9) < 0.24) return; // no ground there, only water
     const py = sampler.standY(px, pz, 0.45);
     const box = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.65, 2.1), planterStoneMat);
     box.position.set(px, py + 0.32, pz);
@@ -512,19 +513,31 @@ function keepBackdropUnderTerrain(
 function createWaterDepthTexture(sampler: GlobalTerrainSampler): THREE.DataTexture {
   const cols = sampler.cols;
   const rows = sampler.rows;
-  const rgba = new Uint8Array(cols * rows * 4);
-  // Maps with land below the lake: cells within 8 m of a lake cell (elsewhere low ground is dry)
+  const rg = new Uint8Array(cols * rows * 2);
+  // Maps with land below the lake: 2 = cells within 8 m of a lake cell, 1 = within 16 m (elsewhere low
+  // ground is dry)
   let nearLake: Uint8Array | null = null;
   if (sampler.hasLowland) {
     nearLake = new Uint8Array(cols * rows);
+    const lake = new Uint8Array(cols * rows);
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        if (!sampler.isLakeAt(sampler.minX + c * sampler.step, sampler.minZ + r * sampler.step)) continue;
-        for (let dr = -2; dr <= 2; dr++) {
-          for (let dc = -2; dc <= 2; dc++) {
+        if (sampler.isLakeAt(sampler.minX + c * sampler.step, sampler.minZ + r * sampler.step)) lake[r * cols + c] = 1;
+      }
+    }
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        if (!lake[i]) continue;
+        nearLake[i] = 2;
+        if (r > 0 && lake[i - cols] && lake[i + cols] && lake[i - 1] && lake[i + 1]) continue; // open lake
+        for (let dr = -4; dr <= 4; dr++) {
+          for (let dc = -4; dc <= 4; dc++) {
             const rr = r + dr;
             const cc = c + dc;
-            if (rr >= 0 && rr < rows && cc >= 0 && cc < cols) nearLake[rr * cols + cc] = 1;
+            if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
+            const n = rr * cols + cc;
+            nearLake[n] = Math.max(nearLake[n], Math.abs(dr) <= 2 && Math.abs(dc) <= 2 ? 2 : 1);
           }
         }
       }
@@ -536,26 +549,48 @@ function createWaterDepthTexture(sampler: GlobalTerrainSampler): THREE.DataTextu
       const wz = sampler.minZ + r * sampler.step;
       const h0 = sampler.sample(wx, wz);
       // Dry ground at or below the lake level away from the lake (a valley past the outlet): written
-      // as dry, and flagged in G so the shader draws no water over it although the plane lies above it
-      const lowland = nearLake !== null && h0 <= 0.6 && !nearLake[r * cols + c];
+      // as dry, and flagged in G so the shader draws no water over it although the plane lies above it.
+      // Higher ground is flagged too, a little farther off: the flag is interpolated between the cells,
+      // and on the slope down into a cutting the plane would show in slivers.
+      const near = nearLake === null ? 2 : nearLake[r * cols + c];
+      const lowland = near === 0 || (near === 1 && h0 <= 0.6);
       const h = lowland ? Math.max(1.0, h0) : h0;
       // Encode elevation around waterline [-2m .. +6m] into [0..255] with high shoreline precision!
       const norm = Math.max(0, Math.min(1, (h + 2.0) / 8.0));
       const v = Math.round(norm * 255);
-      const idx = (r * cols + c) * 4;
-      rgba[idx] = v;
-      rgba[idx + 1] = lowland ? 0 : 255;
-      rgba[idx + 2] = v;
-      rgba[idx + 3] = 255;
+      const idx = (r * cols + c) * 2;
+      rg[idx] = v;
+      rg[idx + 1] = lowland ? 0 : 255;
     }
   }
-  const tex = new THREE.DataTexture(rgba, cols, rows, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(rg, cols, rows, THREE.RGFormat);
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * Corner heights of the ground mesh as it is drawn (8 m quads, lake corners sunk), one texel per corner:
+ * the lake shader works out from them how deep the drawn ground lies under each pixel. `x0`, `z0` = first corner.
+ */
+function createDrawnGroundTexture(sampler: GlobalTerrainSampler, chunkSize: number): { tex: THREE.DataTexture; step: number; x0: number; z0: number } {
+  const step = chunkSize / TERRAIN_CHUNK_SEGS;
+  const x0 = Math.floor(sampler.minX / step);
+  const z0 = Math.floor(sampler.minZ / step);
+  const cols = Math.ceil(sampler.maxX / step) - x0 + 1;
+  const rows = Math.ceil(sampler.maxZ / step) - z0 + 1;
+  const half = new Uint16Array(cols * rows);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      half[r * cols + c] = THREE.DataUtils.toHalfFloat(sampler.meshVertexHeight((x0 + c) * 2, (z0 + r) * 2, chunkSize));
+    }
+  }
+  const tex = new THREE.DataTexture(half, cols, rows, THREE.RedFormat, THREE.HalfFloatType); // (read with texelFetch)
+  tex.needsUpdate = true;
+  return { tex, step, x0, z0 };
 }
 
 /** Sidecar of `tlm/lake_depth.bin`, baked by `data_pipeline/tlm_layers/bake_lake_bathymetry.py`. */
@@ -656,9 +691,12 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
 
   // 2. Link's Awakening Depth-Based Shoreline Foam Lake Zug Water Shader!
   const heightTex = createWaterDepthTexture(sampler);
+  const drawn = createDrawnGroundTexture(sampler, manifest.meta.chunkSize);
   const waterUniforms = {
     uTime: { value: 0 },
     uHeightTex: { value: heightTex },
+    uDrawnTex: { value: drawn.tex },
+    uDrawnGrid: { value: new THREE.Vector3(drawn.x0, drawn.z0, drawn.step) },
     uBounds: { value: new THREE.Vector4(b.minX, b.minZ, width, depth) },
     uShallow: { value: new THREE.Color("#52ede8") },
     uMid: { value: new THREE.Color("#29b6e6") },
@@ -684,6 +722,8 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
 
   const waterMat = new THREE.ShaderMaterial({
     uniforms: waterUniforms,
+    // Lowest point of the swell (0.24 m minus 0.19 m) and the depth over which the edge fades, in m
+    defines: { SHORE_LEVEL: "0.04", SHORE_FADE: "0.12" },
     transparent: true,
     vertexShader: `
       uniform float uTime;
@@ -699,6 +739,8 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
     fragmentShader: `
       uniform float uTime;
       uniform sampler2D uHeightTex;
+      uniform sampler2D uDrawnTex;
+      uniform vec3 uDrawnGrid;
       uniform vec4 uBounds;
       uniform vec3 uShallow;
       uniform vec3 uMid;
@@ -717,6 +759,18 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
         return texture2D(uBathyTex, clamp(uv, 0.0, 1.0)).r;
       }
 
+      // Height of the ground mesh under this pixel (two triangles per quad, cut like PlaneGeometry does)
+      float drawnGround(vec2 xz) {
+        vec2 q = xz / uDrawnGrid.z - uDrawnGrid.xy;
+        ivec2 i = ivec2(floor(q));
+        vec2 f = q - floor(q);
+        float b = texelFetch(uDrawnTex, i + ivec2(0, 1), 0).r;
+        float d = texelFetch(uDrawnTex, i + ivec2(1, 0), 0).r;
+        bool first = f.x + f.y <= 1.0;
+        float a = texelFetch(uDrawnTex, first ? i : i + ivec2(1, 1), 0).r;
+        return first ? a + (d - a) * f.x + (b - a) * f.y : a + (b - a) * (1.0 - f.x) + (d - a) * (1.0 - f.y);
+      }
+
       void main() {
         // Sample exact 10m terrain elevation underneath this water pixel!
         vec2 hUv = (vWorldPos.xz - uBounds.xy) / uBounds.zw;
@@ -726,6 +780,18 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
         // Dry land lying below the lake level: this plane passes over it, there is no water
         if (inMap > 0.5 && hTexel.g < 0.5) discard;
         float terrainH = mix(-2.0, hEncoded * 8.0 - 2.0, inMap);
+
+        // The water fades out where the drawn ground comes up to SHORE_LEVEL, which is just under the lowest
+        // point of the swell. So the surface is never seen cutting through the ground: two nearly level
+        // faces crossing shimmer, and flat shore land was flooded and freed again in steps of 8 m.
+        // A slow swash and small scallops keep the edge alive and hide the straight sides of the triangles.
+        float cover = 1.0;
+        if (inMap > 0.5) {
+          float swash = 0.05 + 0.05 * sin(vWorldPos.x * 0.11 + vWorldPos.z * 0.09 + uTime * 1.2);
+          float scallop = 0.05 + 0.05 * sin(vWorldPos.x * 0.9 + sin(vWorldPos.z * 0.7) * 1.6) * cos(vWorldPos.z * 0.8);
+          cover = smoothstep(0.0, SHORE_FADE, SHORE_LEVEL - swash - scallop - drawnGround(vWorldPos.xz));
+          if (cover <= 0.0) discard;
+        }
 
         // Animated toy caustic web
         float r1 = sin(vWorldPos.x * 0.22 + uTime * 1.35 + sin(vWorldPos.z * 0.16));
@@ -786,7 +852,7 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
           col += vec3(0.85, 0.88, 0.92) * spark * 0.75;
 
           float alpha = mix(0.95, 0.76, (1.0 - smoothstep(0.0, 4.0, d)) * (1.0 - totalFoam));
-          gl_FragColor = vec4(col, alpha);
+          gl_FragColor = vec4(col, alpha * cover);
           // Does the output conversion when drawn straight to the screen; nothing when the post passes do it
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -818,7 +884,7 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
 
         // Slightly more translucent in crystal-clear shallows
         float alpha = mix(0.94, 0.78, shoreProx * (1.0 - totalFoam));
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(col, alpha * cover);
         // Does the output conversion when drawn straight to the screen; nothing when the post passes do it
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -892,6 +958,15 @@ export function buildGlobalBackdrop(manifest: WorldManifest, sampler: GlobalTerr
     emissive: "#eef8ff",
     emissiveIntensity: 0.2,
   });
+  // Seen from far up, a cloud can hang right in front of the camera, where it would hide the town and the near plane
+  // (up to 180 m out, depthRange.ts) would cut it open: each puff shrinks away before it comes that close.
+  cloudMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+      transformed *= smoothstep(330.0, 600.0, distance(cameraPosition, modelMatrix[3].xyz));`
+    );
+  };
   const clouds: THREE.Group[] = [];
   for (let i = 0; i < 24; i++) {
     const cg = new THREE.Group();

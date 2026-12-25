@@ -159,7 +159,8 @@ class World:
         self.bmask = np.zeros((H, W), dtype=bool)
         self.roof_tris = {}  # (cx, cz) -> (N, 9) array
         trees = []
-        n_cols = n_walls = 0
+        walls = []
+        n_cols = 0
         for path in sorted(glob.glob(os.path.join(CHUNK_DIR, "b_*.bin"))):
             cx, cz = (int(v) for v in os.path.basename(path)[2:-4].split("_"))
             try:
@@ -182,15 +183,18 @@ class World:
                 continue
             for c in cols:
                 if c[5] < 0:
-                    n_walls += 1
+                    walls.append((c, edges))
                 else:
                     n_cols += 1
-                self._stamp(c, edges)
-        self.bmask_raw = self.bmask.copy()
+                    self._stamp(c, edges)
+        self.houses = self.bmask.copy()     # without the garden and retaining walls
+        for c, edges in walls:
+            self._stamp(c, edges)
+        self.bmask_raw = self.bmask
         tr = np.concatenate(trees) if trees else np.zeros((0, 3), np.float32)
         self.trees = tr
         self.tree_tree = cKDTree(tr[:, :2]) if len(tr) else None
-        print(f"[tlm] colliders: {n_cols} buildings, {n_walls} walls, {len(tr)} trees")
+        print(f"[tlm] colliders: {n_cols} buildings, {len(walls)} walls, {len(tr)} trees")
 
     def _stamp(self, c, edges):
         i0 = max(0, int(math.floor((c[0] - c[2] - X0) / BRES)))
@@ -268,8 +272,9 @@ class World:
         h = self.height(x, z)
         return (h <= 0.3) & (h > R.lake_floor())
 
-    def building(self, x, z, r=0.0):
-        """True where (x, z) is within r metres of a building footprint or a surveyed wall."""
+    def building(self, x, z, r=0.0, walls=True):
+        """True where (x, z) is within r metres of a building footprint or (unless walls=False) a surveyed wall."""
+        mask = self.bmask if walls else self.houses
         x, z = np.atleast_1d(np.asarray(x, float)), np.atleast_1d(np.asarray(z, float))
         out = np.zeros(x.shape, dtype=bool)
         offs = [(0.0, 0.0)]
@@ -278,9 +283,9 @@ class World:
         for ox, oz in offs:
             i = ((x + ox - X0) / BRES).astype(int)
             j = ((z + oz - Z0) / BRES).astype(int)
-            ok = (i >= 0) & (i < self.bmask.shape[1]) & (j >= 0) & (j < self.bmask.shape[0])
+            ok = (i >= 0) & (i < mask.shape[1]) & (j >= 0) & (j < mask.shape[0])
             hit = np.zeros(x.shape, dtype=bool)
-            hit[ok] = self.bmask[j[ok], i[ok]]
+            hit[ok] = mask[j[ok], i[ok]]
             out |= hit
         return out
 

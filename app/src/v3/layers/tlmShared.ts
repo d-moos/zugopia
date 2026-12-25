@@ -372,7 +372,7 @@ export function upTri(sb: SectorBuilder, slot: string, a: number[], b: number[],
 
 /**
  * Drapes a stripe of `width` along a polyline given in WORLD (x, z), subdivided so no piece is longer
- * than `step` metres.
+ * than `step` metres. A wide stripe is split across as well: the drawn ground bends under it.
  */
 export function drapeLine(
   sb: SectorBuilder, slot: string, sampler: GlobalTerrainSampler,
@@ -387,9 +387,8 @@ export function drapeLine(
   }
   dense.push(pts[pts.length - 1]);
   if (dense.length < 2) return;
-  const hw = width / 2;
-  const L: number[][] = [];
-  const R: number[][] = [];
+  const lanes = Math.max(1, Math.ceil(width / Math.max(1, step) - 0.25));
+  const rows: number[][][] = [];
   for (let i = 0; i < dense.length; i++) {
     const a = dense[Math.max(0, i - 1)];
     const b = dense[Math.min(dense.length - 1, i + 1)];
@@ -398,14 +397,19 @@ export function drapeLine(
     dx /= l; dz /= l;
     const nx = -dz, nz = dx;
     const [x, z] = dense[i];
-    const lx = x + nx * hw, lz = z + nz * hw;
-    const rx = x - nx * hw, rz = z - nz * hw;
-    L.push([lx, groundY(sampler, lx, lz) + lift, lz]);
-    R.push([rx, groundY(sampler, rx, rz) + lift, rz]);
+    const row: number[][] = [];
+    for (let k = 0; k <= lanes; k++) {
+      const o = width * (0.5 - k / lanes);
+      const px = x + nx * o, pz = z + nz * o;
+      row.push([px, groundY(sampler, px, pz) + lift, pz]);
+    }
+    rows.push(row);
   }
   for (let i = 0; i < dense.length - 1; i++) {
-    upTri(sb, slot, L[i], R[i], R[i + 1], col);
-    upTri(sb, slot, L[i], R[i + 1], L[i + 1], col);
+    for (let k = 0; k < lanes; k++) {
+      upTri(sb, slot, rows[i][k], rows[i][k + 1], rows[i + 1][k + 1], col);
+      upTri(sb, slot, rows[i][k], rows[i + 1][k + 1], rows[i + 1][k], col);
+    }
   }
 }
 

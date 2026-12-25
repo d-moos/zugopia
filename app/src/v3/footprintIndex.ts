@@ -6,6 +6,21 @@ const PAD = 100;
 const TAG_TOLERANCE = 1.6;
 /** Consecutive triangles nearly always belong to the same house: accept the previous one this close. */
 const HINT_TOLERANCE = 0.6;
+/** This far behind a wall is the inside of its house, not of the neighbour across a party wall. */
+const BEHIND_WALL = 0.3;
+
+/** Middle of upright triangle `t`, moved into the house it belongs to (walls face outwards), and its area. */
+export function insideOf(pos: Float32Array, t: number, out: { x: number; z: number; area: number }) {
+  const p = t * 9;
+  const ux = pos[p + 3] - pos[p], uy = pos[p + 4] - pos[p + 1], uz = pos[p + 5] - pos[p + 2];
+  const vx = pos[p + 6] - pos[p], vy = pos[p + 7] - pos[p + 1], vz = pos[p + 8] - pos[p + 2];
+  const nx = uy * vz - uz * vy, nz = ux * vy - uy * vx;
+  const l = Math.hypot(nx, nz);
+  const back = l > 0 ? BEHIND_WALL / l : 0;
+  out.x = (pos[p] + pos[p + 3] + pos[p + 6]) / 3 - nx * back;
+  out.z = (pos[p + 2] + pos[p + 5] + pos[p + 8]) / 3 - nz * back;
+  out.area = l / 2;
+}
 
 /**
  * Spatial index over one chunk's building footprints (the collider records of `b_{cx}_{cz}.bin`).
@@ -17,6 +32,7 @@ export class FootprintIndex {
   public readonly tops: Float32Array;
 
   private readonly cells: number[][];
+  private centres: Map<string, number> | null = null;
   private readonly dim: number;
   private readonly ox: number;
   private readonly oz: number;
@@ -67,6 +83,24 @@ export class FootprintIndex {
     return this.col[r * 6 + 1];
   }
 
+  /** Length of the outline of record `r`, courtyards included. */
+  public outline(r: number): number {
+    const edges = this.edges;
+    const start = this.col[r * 6 + 4] * 4;
+    let sum = 0;
+    for (let e = start; e < start + this.col[r * 6 + 5] * 4; e += 4) sum += Math.hypot(edges[e + 2] - edges[e], edges[e + 3] - edges[e + 1]);
+    return sum;
+  }
+
+  /** Record with this centre (a building tag), or -1. */
+  public byCentre(x: number, z: number): number {
+    if (!this.centres) {
+      this.centres = new Map();
+      for (let r = 0; r < this.tops.length; r++) if (this.isBuilding(r)) this.centres.set(`${this.centreX(r)}_${this.centreZ(r)}`, r);
+    }
+    return this.centres.get(`${x}_${z}`) ?? -1;
+  }
+
   /** 0 inside the footprint (courtyard holes count as outside), else the distance to its outline. */
   private distance(r: number, x: number, z: number): number {
     const edges = this.edges;
@@ -93,6 +127,36 @@ export class FootprintIndex {
     return inside ? 0 : Math.sqrt(best);
   }
 
+  /** Is (x, z) inside the footprint of collider record `r`? */
+  public contains(r: number, x: number, z: number): boolean {
+    return this.distance(r, x, z) === 0;
+  }
+
+  /** All buildings whose footprint is under (x, z). */
+  public under(x: number, z: number): number[] {
+    const col = this.col;
+    return this.cells[this.cell(z, this.oz) * this.dim + this.cell(x, this.ox)].filter(
+      (r) => Math.abs(x - col[r * 6]) <= col[r * 6 + 2] && Math.abs(z - col[r * 6 + 1]) <= col[r * 6 + 3] && this.contains(r, x, z)
+    );
+  }
+
+  /** The building nearest to (x, z) among the records `from` to `to`, or -1 if none is close. */
+  public nearest(x: number, z: number, from: number, to: number): number {
+    const col = this.col;
+    let best = -1;
+    let bestD = TAG_TOLERANCE;
+    for (let r = from; r <= to; r++) {
+      const i = r * 6;
+      if (!this.isBuilding(r) || Math.abs(x - col[i]) > col[i + 2] + bestD || Math.abs(z - col[i + 1]) > col[i + 3] + bestD) continue;
+      const d = this.distance(r, x, z);
+      if (d < bestD) {
+        best = r;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
   /** Collider record of the building at (x, z), or -1. `hint` is tried first (previous result). */
   public find(x: number, z: number, hint = -1): number {
     if (hint >= 0 && this.distance(hint, x, z) <= HINT_TOLERANCE) return hint;
@@ -114,33 +178,34 @@ export class FootprintIndex {
   }
 
   /**
-   * Tags a non-indexed triangle soup with the footprint centre of the building each triangle
-   * belongs to (2 floats per vertex) and records the building heights on the way.
+   * Tags the foundation skirts, which stand just inside their own walls: 2 floats per vertex, the footprint centre of
+   * the building each triangle belongs to.
    */
   public tagTriangles(pos: Float32Array): Float32Array {
-    const verts = pos.length / 3;
-    const tag = new Float32Array(verts * 2);
+    const own = new Int32Array(Math.floor(pos.length / 9));
     let hint = -1;
-    for (let v = 0; v + 2 < verts; v += 3) {
-      const p = v * 3;
+    for (let t = 0, p = 0; t < own.length; t++, p += 9) {
       const x = (pos[p] + pos[p + 3] + pos[p + 6]) / 3;
       const z = (pos[p + 2] + pos[p + 5] + pos[p + 8]) / 3;
-      const r = this.find(x, z, hint);
-      let tx = NO_BUILDING;
-      let tz = NO_BUILDING;
-      if (r >= 0) {
-        hint = r;
-        tx = this.col[r * 6];
-        tz = this.col[r * 6 + 1];
-        const top = Math.max(pos[p + 1], pos[p + 4], pos[p + 7]);
-        if (top > this.tops[r]) this.tops[r] = top;
-      }
-      for (let k = 0; k < 3; k++) {
-        tag[(v + k) * 2] = tx;
-        tag[(v + k) * 2 + 1] = tz;
-      }
+      const under = this.under(x, z);
+      own[t] = under.includes(hint) ? hint : (under[0] ?? this.find(x, z, hint));
+      if (own[t] >= 0) hint = own[t];
     }
-    return tag;
+    return this.tagsFor(own, pos);
+  }
+
+  /** Tags for triangles whose building is known (record per triangle, -1 = none); records the building heights. */
+  public tagsFor(own: Int32Array, pos: Float32Array): Float32Array {
+    const tags = new Float32Array(own.length * 6).fill(NO_BUILDING);
+    own.forEach((r, t) => {
+      if (r < 0) return;
+      this.tops[r] = Math.max(this.tops[r], pos[t * 9 + 1], pos[t * 9 + 4], pos[t * 9 + 7]);
+      for (let k = t * 6; k < t * 6 + 6; k += 2) {
+        tags[k] = this.centreX(r);
+        tags[k + 1] = this.centreZ(r);
+      }
+    });
+    return tags;
   }
 
   /**

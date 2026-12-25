@@ -1,8 +1,10 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { GlobalTerrainSampler, TransitStop, WorldManifest } from "./types";
-import { buildRoadBridges, RailGirders } from "./bridges";
+import { bridgeHalfWidth, buildRoadBridges, distToPath, RailGirders, RAIL_BED_LIFT } from "./bridges";
 import { splitInstancedByCell, splitMeshByCell } from "./cellSplit";
+import { whenSurveyed } from "./surveyed";
+import { fitUnderpass } from "./underpass";
 import { MAP } from "../maps";
 
 export interface TransitSystem {
@@ -140,7 +142,7 @@ export function buildTransitSystem(
     const gaugeHalf = isFunicular ? 0.65 : 0.85;
     // Track sits cleanly above our carved 4m rail bed (+0.38m ballast, +0.56m steel rails) -> NEVER clips under terrain!
     // Bridges use the same lift: their heights are the surveyed rail level, so deck and embankment meet flush.
-    const yLift = 0.38;
+    const yLift = RAIL_BED_LIFT;
 
     // Piers only under long viaducts (every ~30 m, clear of both abutments). Short spans such as a
     // road underpass stay open: a row of piers there would stand in the road.
@@ -276,7 +278,9 @@ export function buildTransitSystem(
   // --- 2. Road/Rail-Aligned Official BAV Public Transport Stops ---
   const busStops = manifest.transitStops.filter((s) => s.mode === "bus");
   const trainStops = manifest.transitStops.filter((s) => s.mode === "train");
-  const funStops = manifest.transitStops.filter((s) => s.mode === "funicular");
+  // (a stop with a surveyed roof gets no standard shelter: one would stick through the other. A bus stop keeps its
+  // pole and sign, a funicular station only its badge)
+  const funStops = manifest.transitStops.filter((s) => s.mode === "funicular" && !s.roofed);
   const shipStops = manifest.transitStops.filter((s) => s.mode === "ship");
 
   const blueTransitMat = new THREE.MeshStandardMaterial({ color: "#1d5fa8", roughness: 0.35 });
@@ -303,23 +307,32 @@ export function buildTransitSystem(
     const signGeo = new THREE.BoxGeometry(0.14, 0.65, 0.55);
     signGeo.translate(0, 2.85, 2.05);
 
-    const roofInst = new THREE.InstancedMesh(roofGeo, blueTransitMat, busStops.length);
-    const backInst = new THREE.InstancedMesh(backGeo, glassShelterMat, busStops.length);
+    const sheltered = busStops.filter((s) => !s.roofed).length;
+    let shelter = 0;
+    const roofInst = new THREE.InstancedMesh(roofGeo, blueTransitMat, sheltered);
+    const backInst = new THREE.InstancedMesh(backGeo, glassShelterMat, sheltered);
     const poleInst = new THREE.InstancedMesh(poleGeo, blueTransitMat, busStops.length);
     const signInst = new THREE.InstancedMesh(signGeo, yellowHMat, busStops.length);
     roofInst.castShadow = true;
 
     busStops.forEach((s, i) => {
-      const sy = sampler.standY(s.x, s.z, 0.4);
       // Offset 2.6m to the side of the road centerline so shelters sit neatly on the sidewalk!
       const sideX = -Math.cos(s.yaw) * 2.6;
       const sideZ = Math.sin(s.yaw) * 2.6;
+      const sy = sampler.standOnDrawn(s.x + sideX, s.z + sideZ, 0.4);
       dummy.position.set(s.x + sideX, sy, s.z + sideZ);
       dummy.rotation.set(0, s.yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      roofInst.setMatrixAt(i, dummy.matrix);
-      backInst.setMatrixAt(i, dummy.matrix);
+      if (!s.roofed) {
+        roofInst.setMatrixAt(shelter, dummy.matrix);
+        backInst.setMatrixAt(shelter++, dummy.matrix);
+      } else {
+        // Real shelters are longer than the standard one: its pole would stand in their end wall
+        dummy.position.x += Math.sin(s.yaw) * 0.6;
+        dummy.position.z += Math.cos(s.yaw) * 0.6;
+        dummy.updateMatrix();
+      }
       poleInst.setMatrixAt(i, dummy.matrix);
       signInst.setMatrixAt(i, dummy.matrix);
     });
@@ -335,7 +348,7 @@ export function buildTransitSystem(
 
   // 2c. Zugerbergbahn Funicular Boarding Canopies aligned BESIDE the track (never blocking rails or player!)
   for (const s of funStops) {
-    const sy = sampler.standY(s.x, s.z, 0.4);
+    const sy = sampler.standOnDrawn(s.x, s.z, 0.4);
     const fg = new THREE.Group();
     const sideX = -Math.cos(s.yaw) * 4.2;
     const sideZ = Math.sin(s.yaw) * 4.2;
@@ -511,15 +524,18 @@ export function buildTransitSystem(
   const portalDarkMat = new THREE.MeshStandardMaterial({ color: "#12161c", roughness: 0.95 });
   const underpassConcreteMat = new THREE.MeshStandardMaterial({ color: "#bdb8ad", roughness: 0.82 });
   const underpassTrimMat = new THREE.MeshStandardMaterial({ color: "#dcd7cb", roughness: 0.7 });
+  const underpassPavingMat = new THREE.MeshStandardMaterial({ color: "#82817f", roughness: 0.95 });
   const underpassRailMat = new THREE.MeshStandardMaterial({ color: "#4a5560", roughness: 0.5, metalness: 0.4 });
   // Ground cover (m) below which a road portal is a flat-topped underpass mouth, not a tunnel headwall
   const UNDERPASS_MAX_COVER = 6.5;
-  const underpassParts = { concrete: [], trim: [], rail: [], dark: [] } as Record<string, THREE.BufferGeometry[]>;
+  const PAVING = 0.05;
+  const underpassParts = { concrete: [], paving: [], trim: [], rail: [], dark: [] } as Record<string, THREE.BufferGeometry[]>;
 
   for (const tp of manifest.tunnelPortals || []) {
     const pg = new THREE.Group();
     // Portals sit at the surveyed road/rail level (swissTLM3D), not on the terrain.
-    const py = Math.max(0.45, tp.y ?? sampler.sample(tp.x, tp.z));
+    const level = tp.y ?? sampler.sample(tp.x, tp.z);
+    const py = sampler.hasLowland ? level : Math.max(0.45, level); // (dry cuttings can lie below the lake)
     pg.position.set(tp.x, py, tp.z);
     pg.rotation.y = tp.yaw;
 
@@ -535,39 +551,39 @@ export function buildTransitSystem(
     let cover = 0;
     for (let d = 4; d <= 16; d += 2) cover = Math.max(cover, groundAt(0, d));
     if (!isRail && cover < UNDERPASS_MAX_COVER) {
-      const top = Math.max(2.6, cover) + 0.04;
       const openW = Math.max(2.6, (tp.w ?? 4.6) - 1.0);
-      const openH = Math.max(2.1, Math.min(openW < 4.2 ? 2.7 : 4.4, top - 0.45));
       const jambW = 0.8;
       const outerW = openW + jambW * 2;
-      // Where the ground climbs slowly (road running into an embankment) the mouth is set back into the
-      // slope, as far as the ground stays under a quarter of the opening: no long box out in the open.
-      let off = 0;
-      for (let d = 0.5; d <= 10; d += 0.5) {
-        if (groundAt(0, d) > openH * 0.25) break;
-        off = d;
+      // Fitted to the ground as drawn; a short underpass ends half way to the mouth on its other side.
+      const drawnAt = (side: number, into: number) =>
+        sampler.sampleRenderedMesh(tp.x + side * cosY + into * sinY, tp.z - side * sinY + into * cosY, chunkSize) - py;
+      let reach = 16;
+      for (const o of manifest.tunnelPortals || []) {
+        const into = (o.x - tp.x) * sinY + (o.z - tp.z) * cosY;
+        const side = (o.x - tp.x) * cosY - (o.z - tp.z) * sinY;
+        if (into > 0 && Math.abs(side) < 3) reach = Math.min(reach, into * 0.5);
       }
-      // The box runs in until the ground has risen to the street: the slope in between is hidden under it.
-      let len = 16 - off;
-      for (let d = off + 2; d <= 16; d += 1) {
-        if (groundAt(0, d) >= top - 0.3) {
-          len = d + 1.5 - off;
-          break;
-        }
-      }
+      const mouth = fitUnderpass(drawnAt, openW, outerW, reach);
+      if (!mouth) continue;
+      const { off, len, top, tilt, openH } = mouth;
       pg.position.set(tp.x + off * sinY, py, tp.z + off * cosY);
       pg.updateMatrix();
+      // Everything above the road leans with the street
       const box = (w: number, h: number, l: number, x: number, y: number, z: number, parts: THREE.BufferGeometry[]) => {
         const g = new THREE.BoxGeometry(w, h, l);
         g.translate(x, y, z);
+        const p = g.attributes.position;
+        for (let i = 0; i < p.count; i++) if (p.getY(i) > 0.01) p.setY(i, p.getY(i) + p.getX(i) * tilt);
         g.applyMatrix4(pg.matrix);
         parts.push(g);
       };
       for (const sx of [-1, 1]) {
-        box(jambW, top + 0.5, len, sx * (openW + jambW) * 0.5, (top - 0.5) * 0.5, len * 0.5, underpassParts.concrete);
+        box(jambW, openH + 0.5, len, sx * (openW + jambW) * 0.5, (openH - 0.5) * 0.5, len * 0.5, underpassParts.concrete);
       }
-      box(outerW, top - openH, len, 0, (top + openH) * 0.5, len * 0.5, underpassParts.concrete);
-      box(outerW + 0.24, 0.3, 0.3, 0, top - 0.15, -0.03, underpassParts.trim); // fascia over the mouth
+      box(outerW, top - PAVING - openH, len, 0, (top - PAVING + openH) * 0.5, len * 0.5, underpassParts.concrete);
+      // The street goes on over the lid, within a concrete rim
+      box(outerW - 0.6, PAVING, len - 0.3, 0, top - PAVING * 0.5, 0.15 + len * 0.5, underpassParts.paving);
+      box(outerW + 0.24, 0.3, 0.3, 0, top - 0.12, -0.03, underpassParts.trim); // fascia over the mouth, 3 cm proud of the lid
       box(openW, openH, len - 0.5, 0, openH * 0.5, 0.5 + (len - 0.5) * 0.5, underpassParts.dark);
 
       // Railing along every edge that stands proud of the ground
@@ -588,7 +604,7 @@ export function buildTransitSystem(
       for (const sx of [-1, 1]) {
         let proud = 0;
         for (let d = 1; d <= len; d += 1) {
-          if (groundAt(sx * (outerW * 0.5 + 0.5), off + d) > top - 0.5) break;
+          if (drawnAt(sx * (outerW * 0.5 + 0.5), off + d) > top + sx * outerW * 0.5 * tilt - 0.5) break;
           proud = d;
         }
         rail(sx * edge, 0.06, sx * edge, Math.min(len, proud + 0.5));
@@ -645,6 +661,7 @@ export function buildTransitSystem(
   // One mesh per material for all underpass mouths
   for (const [key, mat] of [
     ["concrete", underpassConcreteMat],
+    ["paving", underpassPavingMat],
     ["trim", underpassTrimMat],
     ["rail", underpassRailMat],
     ["dark", portalDarkMat],
@@ -661,8 +678,11 @@ export function buildTransitSystem(
     group.add(mesh);
   }
 
-  // 2d. Official SGZ Lake Zug Ship Docks
-  for (const s of shipStops) {
+  // 2d. Official SGZ Lake Zug Ship Docks: left out where one would lie across a surveyed pier or foot bridge,
+  // or would float in the lake because there is no shore on this line
+  const footBridges = (manifest.roadBridges || []).filter((b) => b.kind === "foot");
+  const surveyedLandings: TransitStop[] = []; // stops without a standard dock
+  whenSurveyed((walls) => shipStops.forEach((s) => {
     let shoreX = s.x;
     for (let x = s.x + 40; x >= s.x - 90; x -= 2) {
       if (sampler.isLakeAt(x, s.z, 0.3499)) {
@@ -671,6 +691,15 @@ export function buildTransitSystem(
       }
     }
     const pierLen = 26;
+    if (shoreX === s.x + 40) return void surveyedLandings.push(s);
+    let taken = 0;
+    for (let u = 0; u < 13; u++) {
+      for (const v of [-2, 0, 2]) {
+        const x = shoreX - pierLen * 0.95 + (u + 0.5) * 2;
+        if (walls.onPier(x, s.z + v) || footBridges.some((b) => distToPath(x, s.z + v, b.pts).d < bridgeHalfWidth(b))) taken++;
+      }
+    }
+    if (taken > 2) return void surveyedLandings.push(s);
     const pier = new THREE.Group();
     const deck = new THREE.Mesh(new THREE.BoxGeometry(pierLen, 0.48, 5.4), woodMat);
     deck.position.set(shoreX - pierLen * 0.45, 0.92, s.z);
@@ -691,7 +720,7 @@ export function buildTransitSystem(
     buoy.rotation.x = Math.PI / 2;
     pier.add(buoy);
     group.add(pier);
-  }
+  }));
 
   // --- 3. Toggleable Sleek Floating Transit Stop Badges (never collide with trains or canopies!) ---
   const allStops = manifest.transitStops;
@@ -714,7 +743,7 @@ export function buildTransitSystem(
     const colBus = new THREE.Color("#ffd22e");
 
     allStops.forEach((s, i) => {
-      const sy = sampler.standY(s.x, s.z, 0.4);
+      const sy = sampler.standOnDrawn(s.x, s.z, 0.4);
       const sc = s.mode === "bus" ? 0.62 : 1.05;
       const sideX = s.mode === "ship" ? 0 : -Math.cos(s.yaw) * 3.2;
       const sideZ = s.mode === "ship" ? 0 : Math.sin(s.yaw) * 3.2;
@@ -735,6 +764,32 @@ export function buildTransitSystem(
     if (bInst.instanceColor) bInst.instanceColor.needsUpdate = true;
     if (oInst.instanceColor) oInst.instanceColor.needsUpdate = true;
     markersGroup.add(bInst, oInst);
+
+    // The badge of a ship stop with a surveyed landing stands on the lake end of that pier, not in open water
+    whenSurveyed((walls) => {
+      const offshore = (x: number, z: number) => {
+        for (let r = 0.5; r < 60; r += 0.5) {
+          for (let a = 0; a < 16; a++) {
+            if (!sampler.isLakeAt(x + Math.cos((a / 8) * Math.PI) * r, z + Math.sin((a / 8) * Math.PI) * r)) return r;
+          }
+        }
+        return 60;
+      };
+      for (const s of surveyedLandings) {
+        const end = walls.pierEnd(s.x, s.z, 15, offshore);
+        if (!end) continue;
+        // (1.05: the scale above; the pole of the badge starts 4.5 m up, and a pier deck lies at 0.94 m)
+        dummy.position.set(end[0], 0.94 - 4.5 * 1.05, end[1]);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1.05, 1.05, 1.05);
+        dummy.updateMatrix();
+        for (const inst of [bInst, oInst]) {
+          inst.setMatrixAt(allStops.indexOf(s), dummy.matrix);
+          inst.instanceMatrix.needsUpdate = true;
+          inst.computeBoundingSphere();
+        }
+      }
+    });
   }
 
   // --- 4. EXACT Track-Following SBB Train, Zugerbergbahn Funicular, ZVB City Buses & SGZ MS Zug Lake Steamers! ---

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { NO_BUILDING } from "./occlusionCutout";
+import { FLAT_NY, RoofFace, RoofHouse, roofRims } from "./roofRims";
 
 /**
  * Building detail geometry, derived only from chunk data so it follows the map anywhere:
@@ -22,10 +23,18 @@ const rgb = (hex: string): RGB => {
 const WHITE = rgb("#ffffff");
 
 class GeoBuilder {
-  private readonly pos: number[] = [];
-  private readonly nor: number[] = [];
-  private readonly col: number[] = [];
-  private readonly tag: number[] = [];
+  // Typed arrays that grow: the roof trim of a chunk is up to 50,000 triangles, built while the player walks
+  private pos = new Float32Array(1152);
+  private nor = new Float32Array(1152);
+  private col = new Float32Array(1152);
+  private tag = new Float32Array(768);
+  private count = 0;
+
+  private static grown(a: Float32Array) {
+    const b = new Float32Array(a.length * 2);
+    b.set(a);
+    return b;
+  }
 
   tri(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, colour: RGB, bx = NO_BUILDING, bz = NO_BUILDING) {
     const ux = b.x - a.x;
@@ -37,15 +46,32 @@ class GeoBuilder {
     let nx = uy * vz - uz * vy;
     let ny = uz * vx - ux * vz;
     let nz = ux * vy - uy * vx;
-    const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+    const inv = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
     nx *= inv;
     ny *= inv;
     nz *= inv;
-    this.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-    for (let k = 0; k < 3; k++) {
-      this.nor.push(nx, ny, nz);
-      this.col.push(colour[0], colour[1], colour[2]);
-      this.tag.push(bx, bz);
+    let i = this.count * 3;
+    if (i + 9 > this.pos.length) {
+      this.pos = GeoBuilder.grown(this.pos);
+      this.nor = GeoBuilder.grown(this.nor);
+      this.col = GeoBuilder.grown(this.col);
+      this.tag = GeoBuilder.grown(this.tag);
+    }
+    const { pos, nor, col, tag } = this;
+    for (let k = 0; k < 3; k++, i += 3) {
+      const p = k === 0 ? a : k === 1 ? b : c;
+      pos[i] = p.x;
+      pos[i + 1] = p.y;
+      pos[i + 2] = p.z;
+      nor[i] = nx;
+      nor[i + 1] = ny;
+      nor[i + 2] = nz;
+      col[i] = colour[0];
+      col[i + 1] = colour[1];
+      col[i + 2] = colour[2];
+      tag[this.count * 2] = bx;
+      tag[this.count * 2 + 1] = bz;
+      this.count++;
     }
   }
 
@@ -92,15 +118,16 @@ class GeoBuilder {
   }
 
   get vertexCount() {
-    return this.pos.length / 3;
+    return this.count;
   }
 
   build(tagged = false): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute("normal", new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(this.col, 3));
-    if (tagged) g.setAttribute("aBldg", new THREE.Float32BufferAttribute(this.tag, 2));
+    const n = this.count;
+    g.setAttribute("position", new THREE.BufferAttribute(this.pos.slice(0, n * 3), 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(this.nor.slice(0, n * 3), 3));
+    g.setAttribute("color", new THREE.BufferAttribute(this.col.slice(0, n * 3), 3));
+    if (tagged) g.setAttribute("aBldg", new THREE.BufferAttribute(this.tag.slice(0, n * 2), 2));
     return g;
   }
 }
@@ -271,29 +298,6 @@ export interface RoofSlice {
   tags: Float32Array;
 }
 
-interface RoofTri {
-  p: [THREE.Vector3, THREE.Vector3, THREE.Vector3];
-  n: THREE.Vector3;
-  area: number;
-  bucket: number;
-}
-
-/** Normal `y` above which a roof face counts as flat (< ~13 degrees). */
-const FLAT_NY = 0.975;
-const UP = new THREE.Vector3(0, 1, 0);
-
-/** Height of triangle `t` above/below (x, z), or null when (x, z) is outside its plan view. */
-function heightOn(t: RoofTri, x: number, z: number): number | null {
-  const [a, b, c] = t.p;
-  const d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
-  if (Math.abs(d) < 1e-6) return null;
-  const u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d;
-  const v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
-  const w = 1 - u - v;
-  if (u < -0.001 || v < -0.001 || w < -0.001) return null;
-  return u * a.y + v * b.y + w * c.y;
-}
-
 /** Box along the edge a-b: `side` is the horizontal direction pointing off the roof. */
 function edgeBeam(
   out: GeoBuilder,
@@ -331,30 +335,52 @@ function uprightBox(out: GeoBuilder, x: number, y: number, z: number, sx: number
   out.prism(o, u, new THREE.Vector3(0, sy, 0), w, colour, "none", bx, bz);
 }
 
+/** Roof board look of a hero (heroes.json `look`) */
+type BoardLook = { trim?: string };
+
 /**
- * Parapets, fascia boards, chimneys and roof boxes for every building in a chunk. The rims come from
- * the outline of each building's roof faces: an edge used by one face only, with no roof of the same
- * height just beyond it (swissBUILDINGS3D faces do not always share vertices). Hero buildings with a known
- * look (`lookOf`) get their own board colour and no made-up chimney.
+ * Parapets, fascia boards, chimneys and roof boxes for every building in a chunk. Where the boards go is worked out
+ * in roofRims.ts from all roofs and `walls` of the chunk. Hero buildings with a known look (`lookOf`) get their own
+ * board colour and no made-up chimney. `onHouse` tells whether a point is at a footprint: porches and canopies
+ * further out get boards, but no chimney or roof box.
  */
-export function buildRoofTrim(slices: RoofSlice[], lookOf?: (x: number, z: number) => { trim?: string } | undefined): THREE.BufferGeometry | null {
-  const buildings = new Map<string, { x: number; z: number; tris: RoofTri[] }>();
+export function buildRoofTrim(
+  slices: RoofSlice[],
+  walls: Float32Array[] = [],
+  lookOf?: (x: number, z: number) => BoardLook | undefined,
+  onHouse: (x: number, z: number) => boolean = () => true
+): THREE.BufferGeometry | null {
+  const buildings: { x: number; z: number; look: BoardLook | undefined; tris: RoofFace[] }[] = [];
+  const byTag = new Map<string, number>();
+  const faces: RoofFace[] = [];
+  let lastX = NaN;
+  let lastZ = NaN;
+  let house = -1;
   for (const s of slices) {
     for (let i = 0; i + 8 < s.pos.length; i += 9) {
       const v = i / 3;
       const x = s.tags[v * 2];
       const z = s.tags[v * 2 + 1];
-      if (x <= NO_BUILDING) continue;
-      const p = [0, 3, 6].map((k) => new THREE.Vector3(s.pos[i + k], s.pos[i + k + 1], s.pos[i + k + 2])) as RoofTri["p"];
+      const at = (k: number) => new THREE.Vector3(s.pos[i + k], s.pos[i + k + 1], s.pos[i + k + 2]);
+      const p: RoofFace["p"] = [at(0), at(3), at(6)];
       const n = new THREE.Vector3().subVectors(p[1], p[0]).cross(new THREE.Vector3().subVectors(p[2], p[0]));
       const area = n.length() / 2;
       if (area < 0.02) continue;
       n.normalize();
       if (n.y < 0) n.negate();
-      const key = `${x}_${z}`;
-      let b = buildings.get(key);
-      if (!b) buildings.set(key, (b = { x, z, tris: [] }));
-      b.tris.push({ p, n, area, bucket: s.bucket });
+      if (x !== lastX || z !== lastZ) {
+        lastX = x;
+        lastZ = z;
+        const key = `${x}_${z}`;
+        house = x <= NO_BUILDING ? -1 : byTag.get(key) ?? -2;
+        if (house === -2) {
+          byTag.set(key, (house = buildings.length));
+          buildings.push({ x, z, look: lookOf?.(x, z), tris: [] });
+        }
+      }
+      const face = { p, n, area, bucket: s.bucket, house };
+      faces.push(face);
+      if (house >= 0) buildings[house].tris.push(face);
     }
   }
 
@@ -367,69 +393,42 @@ export function buildRoofTrim(slices: RoofSlice[], lookOf?: (x: number, z: numbe
   const metal = rgb("#b9c0c4");
   const skylight = rgb("#8fc4dc");
 
-  for (const b of buildings.values()) {
-    const look = lookOf?.(b.x, b.z);
-    const boards = look?.trim ? rgb(look.trim) : null;
-    const quant = (p: THREE.Vector3) => `${Math.round(p.x * 20)},${Math.round(p.y * 20)},${Math.round(p.z * 20)}`;
-    const edges = new Map<string, { t: RoofTri; i: number; count: number }>();
-    for (const t of b.tris) {
-      for (let i = 0; i < 3; i++) {
-        const ka = quant(t.p[i]);
-        const kb = quant(t.p[(i + 1) % 3]);
-        const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
-        const e = edges.get(key);
-        if (e) e.count++;
-        else edges.set(key, { t, i, count: 1 });
-      }
+  // Between two houses the one with its own board colour draws the dividing board, else simply the first one
+  const houses: RoofHouse[] = buildings.map((b, i) => ({
+    group: b.look ? buildings.findIndex((o) => o.look === b.look) : i,
+    rank: b.look?.trim ? i - buildings.length : i,
+  }));
+  for (const { face, a, c, side, flat, beside } of roofRims(faces, houses, walls)) {
+    const b = buildings[face.house];
+    const colour = flat ? coping : b.look?.trim ? rgb(b.look.trim) : fascia[face.bucket] ?? fascia[2];
+    // 6 cm straight up is next to nothing on a spire: keep 3 cm off the tiles
+    const [low, top] = flat ? [-0.14, 0.28] : [-0.2, Math.max(0.06, Math.min(0.15, 0.032 / face.n.y))];
+    if (beside < 0) {
+      edgeBeam(out, a, c, side, flat ? -0.26 : -0.06, flat ? 0.07 : 0.1, low, top, colour, b.x, b.z);
+    } else {
+      // Two halves reaching 2 cm into each other: their inner faces must not lie in one plane while one half fades
+      const half = flat ? 0.165 : 0.08;
+      edgeBeam(out, a, c, side, -half, 0.02, low, top, colour, b.x, b.z);
+      edgeBeam(out, a, c, side, -0.02, half, low, top, colour, buildings[beside].x, buildings[beside].z);
     }
+  }
 
-    for (const e of edges.values()) {
-      if (e.count !== 1) continue;
-      const a = e.t.p[e.i];
-      const c = e.t.p[(e.i + 1) % 3];
-      const third = e.t.p[(e.i + 2) % 3];
-      const len = a.distanceTo(c);
-      if (len < 0.7) continue;
-      const side = new THREE.Vector3(c.z - a.z, 0, a.x - c.x);
-      if (side.lengthSq() < 1e-4) continue;
-      side.normalize();
-      const mx = (a.x + c.x) / 2;
-      const mz = (a.z + c.z) / 2;
-      const my = (a.y + c.y) / 2;
-      if (side.x * (third.x - mx) + side.z * (third.z - mz) > 0) side.negate();
-      const px = mx + side.x * 0.15;
-      const pz = mz + side.z * 0.15;
-      const covered = b.tris.some((t) => {
-        if (t === e.t) return false;
-        const [q0, q1, q2] = t.p;
-        if ((q0.x < px && q1.x < px && q2.x < px) || (q0.x > px && q1.x > px && q2.x > px)) return false;
-        if ((q0.z < pz && q1.z < pz && q2.z < pz) || (q0.z > pz && q1.z > pz && q2.z > pz)) return false;
-        const y = heightOn(t, px, pz);
-        return y !== null && Math.abs(y - my) < 0.35;
-      });
-      if (covered) continue;
-
-      if (e.t.n.y >= FLAT_NY) {
-        edgeBeam(out, a, c, side, -0.26, 0.07, -0.14, 0.28, coping, b.x, b.z);
-      } else {
-        const colour = boards ?? fascia[e.t.bucket] ?? fascia[2];
-        edgeBeam(out, a, c, side, -0.06, 0.1, -0.2, 0.06, colour, b.x, b.z);
-      }
-    }
-
+  for (const b of buildings) {
     // Chimney on pitched roofs, a few boxes and skylights on large flat ones
-    let pitched: RoofTri | null = null;
+    let pitched: RoofFace | null = null;
     let flatArea = 0;
-    const flats: RoofTri[] = [];
+    const flats: RoofFace[] = [];
+    const standsOnHouse = ({ p }: RoofFace) => onHouse((p[0].x + p[1].x + p[2].x) / 3, (p[0].z + p[1].z + p[2].z) / 3);
     for (const t of b.tris) {
       if (t.n.y >= FLAT_NY) {
+        if (!standsOnHouse(t)) continue;
         flatArea += t.area;
         flats.push(t);
-      } else if (t.n.y > 0.45 && (!pitched || t.area > pitched.area)) {
+      } else if (t.n.y > 0.45 && (!pitched || t.area > pitched.area) && standsOnHouse(t)) {
         pitched = t;
       }
     }
-    if (pitched && pitched.area > 9 && buildingHash(b.x, b.z, 1) < 0.75 && !look) {
+    if (pitched && pitched.area > 9 && buildingHash(b.x, b.z, 1) < 0.75 && !b.look) {
       const top = pitched.p.reduce((m, p) => (p.y > m.y ? p : m));
       const c = pitched.p[0].clone().add(pitched.p[1]).add(pitched.p[2]).divideScalar(3).lerp(top, 0.35);
       const yaw = Math.atan2(pitched.n.x, pitched.n.z);
@@ -457,11 +456,16 @@ export function buildRoofTrim(slices: RoofSlice[], lookOf?: (x: number, z: numbe
         const la = p1.distanceTo(p2) / perimeter;
         const lb = p2.distanceTo(p0) / perimeter;
         const c = new THREE.Vector3().addScaledVector(p0, la).addScaledVector(p1, lb).addScaledVector(p2, 1 - la - lb);
+        // Upright on a face that may slope a little: start at its lowest corner
+        const sunk = (sx: number, sz: number) =>
+          (Math.abs(t.n.x * Math.cos(yaw) - t.n.z * Math.sin(yaw)) * sx + Math.abs(t.n.x * Math.sin(yaw) + t.n.z * Math.cos(yaw)) * sz) / (2 * t.n.y);
         if (buildingHash(b.x, b.z, 3 + k) < 0.5) {
-          uprightBox(out, c.x, c.y, c.z, 1.7, 0.22, 1.2, yaw, coping, b.x, b.z);
+          const d = sunk(1.7, 1.2);
+          uprightBox(out, c.x, c.y - d, c.z, 1.7, 0.22 + d, 1.2, yaw, coping, b.x, b.z);
           uprightBox(out, c.x, c.y + 0.22, c.z, 1.45, 0.08, 0.95, yaw, skylight, b.x, b.z);
         } else {
-          uprightBox(out, c.x, c.y, c.z, 1.5, 0.7, 1.1, yaw, metal, b.x, b.z);
+          const d = sunk(1.5, 1.1);
+          uprightBox(out, c.x, c.y - d, c.z, 1.5, 0.7 + d, 1.1, yaw, metal, b.x, b.z);
           uprightBox(out, c.x, c.y + 0.7, c.z, 0.55, 0.12, 0.55, yaw, soot, b.x, b.z);
         }
         placed++;

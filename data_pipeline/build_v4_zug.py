@@ -1,4 +1,5 @@
 import os
+import functools
 import glob
 import json
 import math
@@ -15,10 +16,13 @@ from shapely.geometry import Polygon, Point, LineString, box as shp_box
 from shapely.ops import unary_union, polygonize, split as shp_split
 from shapely.strtree import STRtree
 from shapely import constrained_delaunay_triangles
+import building_cuts as BC
 import hero_extras as HX
+import openings as OP
 import tall_windows as TW
 import region as R
 from build_av_structures import build_av_structures, push_quad, subdivide_ring
+from map_box import clip_items
 
 # The map being built (python build_v4_zug.py --region <id>, default zug): world box, raw data and
 # output folder all come from regions.json through region.py. Nothing below names a place.
@@ -128,6 +132,7 @@ def load_raw_4m_dem():
         lake_level = float(vals[int(np.argmax(cnt))])
     else:
         lake_level = math.floor(float(grid.min())) - 2.0
+    lake_level = round(lake_level, 2)       # as the manifest stores it: every later bake reads it from there
     rel = grid - lake_level
     if lake_mask is not None:
         n_pos = int((lake_mask & (rel > 0.0)).sum())
@@ -221,9 +226,30 @@ def settle_lake_level(rel, cols, rows, step):
     down = rest & ~up
     rel[up] = 0.3
     rel[down] = LAKE_FLOOR - 0.05
+    # Heights are stored in 2 cm steps: dry ground that would be rounded up to the floor itself reads as lake
+    rel[(rel <= LAKE_FLOOR) & (np.round(rel * 50.0) >= round(LAKE_FLOOR * 50.0))] = LAKE_FLOOR - 0.05
     print(f"[dem] ground at / below lake level away from the lake: {int(at_lake_level.sum()):,} cells of surveyed water kept as lake, "
           f"{int(up.sum()):,} cells of marsh / meadow raised to dry land, {int(down.sum()):,} lowered under the lake floor; "
           f"{n_low:,} cells ({n_low * step * step / 1e4:.1f} ha) are dry land below the lake (down to {rel.min():.1f} m)")
+
+
+MIN_LAKE_CELLS = 6  # must match app/src/v3/types.ts
+
+
+def drop_stray_lake_cells(q):
+    """The game's own rule for stored heights (GlobalTerrainSampler.dropStrayLakeCells): cells within 3 cm of the lake floor and
+    pieces of lake of fewer than MIN_LAKE_CELLS cells are dry. Applied to what is stored, so that the pipeline sees that ground too."""
+    if not HAS_LOWLAND:
+        return
+    from scipy import ndimage
+    floor = round((LAKE_FLOOR + 10.0) * 50.0)
+    low = (q >= floor) & (q < floor + 2)
+    q[low] = floor - 1
+    lake = (q > floor) & (q / 50.0 - 10.0 <= 0.14)
+    lab, _ = ndimage.label(lake, structure=np.ones((3, 3)))
+    stray = lake & (np.bincount(lab.ravel())[lab] < MIN_LAKE_CELLS)
+    q[stray] = round((0.14 + 10.0) * 50.0)      # (stored, 0.14 is just above the lake)
+    print(f"[dem] {int(low.sum())} cells at the lake floor and {int(stray.sum())} stray lake cells stored as dry land")
 
 
 def surveyed_lake_mask(grid, cols, rows, step):
@@ -736,32 +762,72 @@ TLM_CUT_CLASSES = {"10m Strasse", "8m Strasse", "6m Strasse", "4m Strasse", "3m 
 
 
 TERRAIN_CHUNK_SEGS = 62  # must match app/src/v3/types.ts
+FINE_TERRAIN_RADIUS = 44.0  # likewise
+MESH_HALF = CHUNK_SIZE / TERRAIN_CHUNK_SEGS / 2
 
 
-def make_mesh_sampler(sample_h):
+def mesh_corner(sample_h, portals=()):
     """
-    Height of the chunk terrain mesh as the app draws it (GlobalTerrainSampler.sampleRenderedMesh):
-    ~8 m quads split along the (x0, z0+q)-(x0+q, z0) diagonal, coarser than the 4 m heightmap.
+    Corners of the chunk terrain mesh as the app draws it (GlobalTerrainSampler.meshVertexHeight), on a lattice of half
+    quads: corner(i, j) is the height at (i, j) * MESH_HALF. Quads near a road portal (`portals`, manifest.tunnelPortals)
+    are drawn at half size (isFineQuad); in the others the points between the corners lie on the edges and the diagonal.
     """
     q = CHUNK_SIZE / TERRAIN_CHUNK_SEGS
+    fine = set()
+    for tp in portals or ():
+        if tp["kind"] != "road":
+            continue
+        reach = range(-int(FINE_TERRAIN_RADIUS / q) - 2, int(FINE_TERRAIN_RADIUS / q) + 3)
+        for gx in (math.floor(tp["x"] / q) + i for i in reach):
+            for gz in (math.floor(tp["z"] / q) + i for i in reach):
+                if math.hypot((gx + 0.5) * q - tp["x"], (gz + 0.5) * q - tp["z"]) <= FINE_TERRAIN_RADIUS:
+                    fine.add((gx, gz))
 
-    def vh(px, pz):
-        h = sample_h(px, pz)
-        return -1.8 if LAKE_FLOOR < h <= 0.14 else h
+    def vh(x, z):
+        h = sample_h(x, z)
+        if LAKE_FLOOR < h <= 0.14:
+            # Lake only beside a lake cell (isLakeAt): the slope up from low dry ground crosses this band too
+            c, r = MIN_X + (x - MIN_X) // 4.0 * 4.0, MIN_Z + (z - MIN_Z) // 4.0 * 4.0
+            if any(LAKE_FLOOR < sample_h(c + i, r + j) <= 0.14 for i in (0.0, 4.0) for j in (0.0, 4.0)):
+                return -1.8
+        return h
+
+    @functools.lru_cache(maxsize=None)
+    def corner(i, j):
+        if i & 1 and j & 1:
+            sides, ends, border = ((i // 2, j // 2),), ((i - 1, j + 1), (i + 1, j - 1)), 1
+        elif i & 1:
+            sides, ends, border = ((i // 2, j // 2 - 1), (i // 2, j // 2)), ((i - 1, j), (i + 1, j)), j // 2
+        elif j & 1:
+            sides, ends, border = ((i // 2 - 1, j // 2), (i // 2, j // 2)), ((i, j - 1), (i, j + 1)), i // 2
+        else:
+            return vh(i * MESH_HALF, j * MESH_HALF)
+        # A vertex of its own only inside a fine quad or between two of one chunk
+        if border % TERRAIN_CHUNK_SEGS and all(quad in fine for quad in sides):
+            return vh(i * MESH_HALF, j * MESH_HALF)
+        return (corner(*ends[0]) + corner(*ends[1])) / 2
+
+    return corner
+
+
+def make_mesh_sampler(sample_h, portals=()):
+    """
+    Height of the chunk terrain mesh as the app draws it (GlobalTerrainSampler.sampleRenderedMesh): ~8 m quads (4 m near
+    `portals`) split along the (x0, z0+q)-(x0+q, z0) diagonal, coarser than the 4 m heightmap. Its lattice is `.corner`.
+    """
+    corner = mesh_corner(sample_h, portals)
 
     def mesh_h(x, z):
-        cx, cz = math.floor(x / CHUNK_SIZE), math.floor(z / CHUNK_SIZE)
-        lx, lz = x - cx * CHUNK_SIZE, z - cz * CHUNK_SIZE
-        ix = min(TERRAIN_CHUNK_SEGS - 1, int(lx // q))
-        iz = min(TERRAIN_CHUNK_SEGS - 1, int(lz // q))
-        u, v = lx / q - ix, lz / q - iz
-        x0, z0 = cx * CHUNK_SIZE + ix * q, cz * CHUNK_SIZE + iz * q
-        a, b, d = vh(x0, z0), vh(x0, z0 + q), vh(x0 + q, z0)
+        i, j = math.floor(x / MESH_HALF), math.floor(z / MESH_HALF)
+        u, v = x / MESH_HALF - i, z / MESH_HALF - j
+        b, d = corner(i, j + 1), corner(i + 1, j)
         if u + v <= 1:
+            a = corner(i, j)
             return a + (d - a) * u + (b - a) * v
-        c = vh(x0 + q, z0 + q)
+        c = corner(i + 1, j + 1)
         return c + (b - c) * (1 - u) + (d - c) * (1 - v)
 
+    mesh_h.corner = corner
     return mesh_h
 
 
@@ -1241,7 +1307,7 @@ def carve_stream_beds(rel, cols, rows, step, streams, roads, rail_bed_dist):
     return int(changed.sum()), stats
 
 
-def build_rivers(streams, sample_h, vt_rivers_2d):
+def build_rivers(streams, sample_h, vt_rivers_2d, portals=()):
     """Manifest rivers: surveyed open stream runs (water line, never above the final terrain) + widths."""
     if streams is None:
         rivers = []
@@ -1252,7 +1318,7 @@ def build_rivers(streams, sample_h, vt_rivers_2d):
         return rivers, [11.0] * len(rivers), [""] * len(rivers)
     # The water line never sits above the 4 m terrain, but is raised to just under the drawn 8 m mesh
     # where that mesh is too coarse to show the bed (the renderer lifts the ribbon by +0.38 m).
-    mesh_h = make_mesh_sampler(sample_h)
+    mesh_h = make_mesh_sampler(sample_h, portals)
     rivers, widths, names = [], [], []
     n_pts = n_raised = 0
     for s in streams:
@@ -2415,8 +2481,93 @@ def hero_landmark(rec, spec, body, front, sample_h):
     rec["landmark"] = lm
 
 
-def hero_record(egid, spec, roof_rings, wall_rings, body_polys, sample_h, lake_level, faces_street):
-    """Where a hero's extras go, worked out from its real surveyed shape -> manifest.heroes entry.
+def canopy_edge(canopy, front, width):
+    """Where a deep canopy (> 6 m) ends in front of the entrance wall: (distance along the wall from its middle, distance out)
+    of a stretch of its edge that is `width` wide and runs along the wall, as near to the canopy's middle as possible;
+    None for a small, bent or slanted canopy."""
+    def edge(t):
+        x, z = front["x"] + front["dx"] * t, front["z"] + front["dz"] * t
+        cut = canopy.intersection(LineString([(x, z), (x + front["nx"] * 200, z + front["nz"] * 200)]))
+        return None if cut.is_empty else max((p[0] - x) * front["nx"] + (p[1] - z) * front["nz"] for g in getattr(cut, "geoms", [cut]) for p in g.coords)
+
+    along = [(x - front["x"]) * front["dx"] + (z - front["z"]) * front["dz"] for x, z in canopy.exterior.coords]
+    mid = (canopy.centroid.x - front["x"]) * front["dx"] + (canopy.centroid.y - front["z"]) * front["dz"]
+    n = int(max(max(along) - mid, mid - min(along)))
+    for t in sorted((mid + k for k in range(-n, n + 1)), key=lambda t: abs(t - mid)):
+        outs = [edge(t + s * width / 2) for s in (-1, -0.5, 0, 0.5, 1)]
+        if None not in outs and min(outs) > 6.0 and max(outs) - min(outs) < 1.0:
+            return t, max(outs)
+    return None
+
+
+def hero_sign_size(length):
+    """(width, height) of a hero's sign with its frame, as heroes.layer.ts draws it for an entrance wall of this length."""
+    w = max(6.0, min(16.0, length * 0.3))
+    return w + 0.3, w * 0.25 + 0.3
+
+
+def hero_sign_and_banners(rec, extras, shape, front, canopy, edge):
+    """Sign and cloth banners on the entrance wall, side by side and off the guessed door; under a deep canopy, which would
+    hide the sign from above, it hangs from the canopy's outer edge."""
+    nx, nz, dx, dz, gnd = front["nx"], front["nz"], front["dx"], front["dz"], front["gnd"]
+    yaw = math.atan2(nx, nz)
+    wall = shape.face("front", front)
+    mid = (front["x"] - wall.x0) * wall.dx + (front["z"] - wall.z0) * wall.dz if wall is not None else 0.0
+
+    def free(u, y, hw, hh):
+        return wall is not None and wall.free.contains(shp_box(u - hw, y - hh, u + hw, y + hh)) and shape.free(*wall.at(u), y, hw, hh)
+
+    if "sign" in extras:
+        length = round(front["len"], 1)
+        w, h = hero_sign_size(length)
+        roof = lambda x, z: shape.roof_y(x, z) or front["top"]
+        spot = None
+        if edge is not None:
+            t, out = edge
+            x, z = front["x"] + dx * t, front["z"] + dz * t
+            y = min(roof(x + dx * s * w / 2 + nx * (out - 0.5), z + dz * s * w / 2 + nz * (out - 0.5)) for s in (-0.9, 0, 0.9)) - 1.6
+            if y - h / 2 > gnd + 2.0:
+                spot = x + nx * (out + 0.2), y, z + nz * (out + 0.2)
+        if spot is None:
+            # Walls are stacked in several rings, so the height limit is the roof in front, not this ring's top
+            top = min(roof(front["x"] + nx, front["z"] + nz) - 2.5, gnd + 7.0) if canopy is not None else gnd + 7.0
+            for length in (length, 0.8 * length, 0.6 * length, 20.0):
+                w, h = hero_sign_size(length)
+                places = [(max(gnd + 3.0, top) - 0.5 * k, 0.75 * i * s) for k in range(8) for i in range(20) for s in (1, -1)]
+                hit = next(((mid + off, y) for y, off in places if y > gnd + 2.2 + h / 2 and free(mid + off, y, w / 2, h / 2)), None)
+                if hit:
+                    x, z = wall.at(hit[0], 0.25)
+                    spot = x, hit[1], z
+                    break
+            else:
+                length = round(front["len"], 1)
+                spot = front["x"] + nx * 0.25, max(gnd + 3.0, top), front["z"] + nz * 0.25
+                print(f"[heroes] {rec['egid']}: no free place for the sign, it stays over the middle of the entrance wall")
+        rec["sign"] = dict(extras["sign"], x=round(spot[0], 2), y=round(spot[1], 2), z=round(spot[2], 2), yaw=round(yaw, 4), len=round(length, 1))
+        shape.block(spot[0], spot[2], spot[1], hero_sign_size(length)[0] / 2 + 0.1, hero_sign_size(length)[1] / 2 + 0.1)
+    if "banners" in extras:
+        # Each banner in the free place nearest to the middle of the wall; as long as possible, but rather all of them than long ones
+        n = max(1, int(extras["banners"].get("count", 2)))
+        top = min(front["top"] - 0.6, gnd + 9.5)
+        best, h = [], 0.0
+        for drop in (min(6.0, top - gnd - 2.9), 4.0, 2.6, 1.8):
+            offs = []
+            for off in sorted((0.25 * k for k in range(-int(front["len"] * 2), int(front["len"] * 2) + 1)), key=lambda o: (abs(o), o)):
+                if len(offs) < n and 1.8 <= drop <= top - gnd - 2.6 and all(abs(off - o) >= 1.75 for o in offs) and free(mid + off, top - drop / 2, 0.8, drop / 2):
+                    offs.append(off)
+            if len(offs) > len(best):
+                best, h = offs, drop
+        if best:
+            at = [wall.at(mid + off, 0.22) for off in sorted(best)]
+            rec["banners"] = {"pts": [[round(x, 2), round(top, 2), round(z, 2)] for x, z in at],
+                              "yaw": round(yaw, 4), "h": round(h, 2), "colors": extras["banners"].get("colors") or ["#ffffff"]}
+            for x, z in at:
+                shape.block(x, z, top - h / 2, 0.85, h / 2)
+
+
+def hero_record(egid, spec, roof_rings, wall_rings, body_polys, sample_h, lake_level, faces_street, clear, door):
+    """Where a hero's extras go, worked out from its real surveyed shape -> (manifest.heroes entry, places they take on the walls
+    as (x, z, y, half width, half height), its windows). clear(facades) finds the parts free for windows, door is the guessed door's record.
 
     canopy = largest roof part with no building body beneath it; entrance wall = longest ground-level
     wall that looks out under the canopy (without a canopy: longest wall facing a street)."""
@@ -2468,54 +2619,36 @@ def hero_record(egid, spec, roof_rings, wall_rings, body_polys, sample_h, lake_l
         front = {"x": mx, "z": mz, "nx": nx, "nz": nz, "dx": dx, "dz": dz, "len": length, "gnd": gnd, "top": max(ys)}
         front_strict = need_street
     hero_landmark(rec, spec, body, front, sample_h)
+    local = [[[(p[0] - ORIGIN_E, p[2] - lake_level, -(p[1] - ORIGIN_N)) for p in ring] for ring in rings] for rings in (roof_rings, wall_rings)]
+    shape = HX.HeroShape(local[0], local[1], body, sample_h)
+    clear(shape.facades)
+    # The places on the walls are given away in this order: guessed door, dials, sign, banners, other parts, windows
+    if door is not None and rec.get("look", {}).get("doors") is not False:
+        half, down, up = OP.outline(door[4]) if len(door) > 4 else OP.OUTLINE[OP.DOOR]
+        shape.block(door[0], door[2], door[1] + (up - down) / 2, half, (up + down) / 2)
+    for dial in rec.get("clock", {}).get("faces", []):
+        x, y, z, d_yaw, r = dial
+        x, z, d_yaw = HX.hang_dial(shape, x - math.sin(d_yaw) * 0.18, z - math.cos(d_yaw) * 0.18, y, d_yaw, r)
+        dial[0], dial[2], dial[3] = round(x, 2), round(z, 2), round(d_yaw, 4)
+        shape.block(x, z, y, r, r)
+    edge = canopy_edge(canopy, front, hero_sign_size(front["len"])[0]) if front is not None and canopy is not None else None
+    if front is not None:
+        hero_sign_and_banners(rec, extras, shape, front, canopy, edge)
     if any(k in extras for k in HX.KEYS) or "face" in extras.get("clock", {}):
-        local = [[[(p[0] - ORIGIN_E, p[2] - lake_level, -(p[1] - ORIGIN_N)) for p in ring] for ring in rings] for rings in (roof_rings, wall_rings)]
-        shape = HX.HeroShape(local[0], local[1], body, sample_h)
-        for x, y, z, _, r in rec.get("clock", {}).get("faces", []):
-            shape.block(x, z, y, r, r)
         if "spireFrom" in rec.get("look", {}):     # metres above the ground -> world height
             rec["look"] = {**{k: v for k, v in rec["look"].items() if k != "spireFrom"}, "spireY": round(shape.datum + rec["look"]["spireFrom"], 2)}
         HX.facade_extras(rec, extras, shape, front, local[0], max((q for ring in local[0] for q in ring), key=lambda q: q[1]))
     if front is None:
         print(f"[heroes] {egid} {rec['name']}: no entrance wall found; " + ", ".join(k for k in HERO_KEYS if k in rec))
-        return rec
+        return rec, shape.blocked, shape.panes
     yaw = math.atan2(front["nx"], front["nz"])
     nx, nz, dx, dz = front["nx"], front["nz"], front["dx"], front["dz"]
 
-    if "sign" in extras:
-        # Walls are stacked in several rings, so the height limit is the roof, not this ring's top
-        over = canopy if canopy is not None else Point(front["x"], front["z"]).buffer(3.0)
-        roof_low = min((min(p[2] for p in ring) - lake_level for ring in roof_rings
-                        if Polygon([lv95_to_local(p[0], p[1]) for p in ring]).buffer(0).intersection(over).area > 1.0), default=front["top"])
-        sx, sz, sy = front["x"] + nx * 0.25, front["z"] + nz * 0.25, max(front["gnd"] + 3.0, min(roof_low - 2.5, front["gnd"] + 7.0))
-        if canopy is not None:
-            # A wall under a deep canopy is hidden from above: the sign hangs from the canopy's outer edge
-            cen = canopy.centroid
-            off = (cen.x - front["x"]) * dx + (cen.y - front["z"]) * dz
-            out = max((x - front["x"]) * nx + (z - front["z"]) * nz for x, z in canopy.exterior.coords)
-            if out > 6.0:
-                sx, sz, sy = front["x"] + dx * off + nx * (out + 0.2), front["z"] + dz * off + nz * (out + 0.2), roof_low - 1.6
-        rec["sign"] = dict(extras["sign"], x=round(sx, 2), y=round(sy, 2), z=round(sz, 2), yaw=round(yaw, 4), len=round(front["len"], 1))
-    if "banners" in extras:
-        # Cloth banners hanging down the entrance wall, spread around its middle
-        n = max(1, int(extras["banners"].get("count", 2)))
-        top = min(front["top"] - 0.6, front["gnd"] + 9.5)
-        drop = min(6.0, top - front["gnd"] - 2.6)
-        if drop >= 1.8:
-            gap = min(front["len"] * 0.8 / n, 4.5)
-            rec["banners"] = {"pts": [[round(front["x"] + dx * (i - (n - 1) / 2) * gap + nx * 0.22, 2), round(top, 2),
-                                       round(front["z"] + dz * (i - (n - 1) / 2) * gap + nz * 0.22, 2)] for i in range(n)],
-                              "yaw": round(yaw, 4), "h": round(drop, 2), "colors": extras["banners"].get("colors") or ["#ffffff"]}
     if "enter" in extras:
         # In front of the entrance wall; under a deep canopy the roof would hide the door and the
         # player from above, so there it stands at the canopy's outer edge (below the sign)
-        bx, bz, reach = front["x"], front["z"], 0.0
-        if canopy is not None:
-            cen = canopy.centroid
-            out = max((x - front["x"]) * nx + (z - front["z"]) * nz for x, z in canopy.exterior.coords)
-            if out > 6.0:
-                off = (cen.x - front["x"]) * dx + (cen.y - front["z"]) * dz
-                bx, bz, reach = front["x"] + dx * off, front["z"] + dz * off, out
+        t, reach = edge or (0.0, 0.0)
+        bx, bz = front["x"] + dx * t, front["z"] + dz * t
         rec["door"] = {"interior": extras["enter"]["interior"],
                        "x": round(bx + nx * (reach + 2.0), 2), "z": round(bz + nz * (reach + 2.0), 2),
                        "exitX": round(bx + nx * (reach + 5.0), 2), "exitZ": round(bz + nz * (reach + 5.0), 2)}
@@ -2550,7 +2683,7 @@ def hero_record(egid, spec, roof_rings, wall_rings, body_polys, sample_h, lake_l
             rec["flags"] = {"pts": pts, "colors": extras["flags"].get("colors") or ["#ffffff"]}
     print(f"[heroes] {egid} {rec['name']}: " + ", ".join(k for k in HERO_KEYS if k in rec)
           + (f"; canopy {canopy.area:.0f} m2" if canopy is not None else "; no canopy"))
-    return rec
+    return rec, shape.blocked, shape.panes
 
 
 # Roofs over a rail corridor smaller than this (m2) are not listed in manifest.stationCanopies
@@ -2666,13 +2799,13 @@ def split_unsupported_roofs(roof_rings, av, lake_level, sample_h, stats=None):
     return kept, extra, lids, shelters
 
 
-def emit_podium(chunks, ch, lid, y, sample_h):
+def emit_podium(chunks, ch, lid, y, sample_h, cuts):
     """Underground-building lid: solid deck with retaining skirt down into the terrain.
     Returns False when the lid is flush with / below the ground (terrain already shows it)."""
     cells = _clearances(lid, y, sample_h)
-    if not cells or max(c for _, c in cells) < 0.6:
+    if not cells or max(c for _, c in cells) < 0.6 or cuts.is_garden(lid, (0.0, 0.0, y)):
         return False
-    ch["roofs"][3].extend(_flat_tris(lid, y))
+    cuts.roof(ch["roofs"][3], _flat_tris(lid, y), lid=True)
     for ring in [lid.exterior] + list(lid.interiors):
         pts = subdivide_ring(list(ring.coords)[:-1], 4.0)
         for i in range(len(pts)):
@@ -2688,48 +2821,6 @@ def emit_podium(chunks, ch, lid, y, sample_h):
         for fp in _clean_footprint(solid):
             add_collider(chunks, fp)
     return True
-
-
-def emit_posts(ch, outline, roof_y_at, sample_h, av):
-    """Slender square posts along the edge of an open roof (shelter / Flugdach)."""
-    ring_src = outline.buffer(-0.45)
-    rings = [p.exterior for p in _polys(ring_src, 1.0)] or [outline.exterior]
-    n_posts = 0
-    for ring in rings:
-        simp = ring.simplify(0.8)
-        length = simp.length
-        if length < 4.0:
-            continue
-        spots = []
-        coords = list(simp.coords)[:-1]
-        for i, a in enumerate(coords):
-            b = coords[(i + 1) % len(coords)]
-            d = math.hypot(b[0] - a[0], b[1] - a[1])
-            steps = max(1, int(math.ceil(d / 6.5)))
-            for k in range(steps):
-                t = k / steps
-                spots.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
-        for px, pz in spots:
-            if av is not None and av.no_post is not None and av.no_post.contains(Point(px, pz)):
-                continue
-            top = roof_y_at(px, pz) - 0.03
-            gnd = sample_h(px, pz)
-            if top - gnd < 1.8:
-                continue
-            h = 0.12
-            c = [(px - h, pz - h), (px + h, pz - h), (px + h, pz + h), (px - h, pz + h)]
-            for i in range(4):
-                (x0, z0), (x1, z1) = c[i], c[(i + 1) % 4]
-                push_quad(ch["plinth"], (x0, gnd - 0.4, z0), (x1, gnd - 0.4, z1), (x1, top, z1), (x0, top, z0))
-            n_posts += 1
-    return n_posts
-
-
-# Window records per building / per wall face (tall and long buildings: tall_windows.py), and the two ground-floor styles (0-2 are window styles)
-MAX_WINDOWS = 180
-MAX_COLUMNS = 14
-WIN_SHOP = 3
-WIN_ENTRANCE = 4
 
 
 def level_share(rings, min_ny=0.975):
@@ -2753,7 +2844,8 @@ def level_share(rings, min_ny=0.975):
     return level / total if total > 0 else 0.0
 
 
-def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=(), no_post_lines=(), street_lines=()):
+def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=(), no_post_lines=(), street_lines=(), mesh_h=None, drawn=None):
+    mesh_h = mesh_h or make_mesh_sampler(sample_h)
     img_sampler = SwissImageSampler()
     av_roofs = AvRoofContext(no_post_lines)
     streets = SegmentGrid()
@@ -2765,17 +2857,16 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
         hit = streets.nearest(mx + nx * 5.0, mz + nz * 5.0, 7.0)
         return hit is not None and (hit[1] - mx) * nx + (hit[2] - mz) * nz > 1.0
 
-    roof_stats = {"lids": 0, "lid_m2": 0.0, "lids_flush": 0, "shelters": 0, "open_roofs": 0, "posts": 0, "parts": 0, "sites": 0, "ug_high_m2": 0.0, "ug_small_m2": 0.0, "open_low": 0, "open_noposts": 0}
+    roof_stats = {"lids": 0, "lid_m2": 0.0, "lids_flush": 0, "shelters": 0, "open_roofs": 0, "parts": 0, "sites": 0, "ug_high_m2": 0.0, "ug_small_m2": 0.0, "open_low": 0}
     gwr_by_egid, gwr_spatial = load_gwr_lookup()
     gwr_matched = 0
-    # every swissBUILDINGS3D sheet cached for this map (buildings outside the world are skipped below)
-    gml_files = sorted(glob.glob(os.path.join(CITYGML_DIR, "*.gml")))
     # Monuments with a hand-built model in the game (regions.json 'monuments'): found by EGID or by a
     # tall building at their LV95 position; 'replace' leaves the surveyed building out of the chunk.
     monument_defs = [(key, md, lv95_to_local(float(md["e"]), float(md["n"]))) for key, md in R.CFG.get("monuments", {}).items()]
     monuments = {}
     old_town = OldTown(gwr_by_egid)
     station_canopies = []
+    cuts = BC.Cuts(sample_h, mesh_h, av_roofs.no_post)
 
     chunks = {}
     for cx in CX_RANGE:
@@ -2794,9 +2885,9 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
     seen_ids = set()
     total_exported = 0
     fp_stats = {}
-    station_fronts = []
     hero_defs = load_hero_defs()
     heroes_out = []
+    jobs = []
     building_dump = [] if os.environ.get("ZUGOPIA_DUMP_BUILDINGS") else None
 
     def emit_open_roof(ck, roof_rings, z_roof, roof_rise, lx, lz, cx_e, cx_n):
@@ -2832,76 +2923,14 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
             o_mat = 5
             for pg in _polys(outline, STATION_ROOF_MIN_AREA):
                 station_canopies.append(station_canopy(pg, sample_h, low_y))
-        rb = ch["roofs"][o_mat]
-        rb.extend(o_tris)
-
-        def open_roof_y(px, pz):
-            pt = Point(px, pz)
-            for pg, lp in faces:
-                if pg.buffer(0.5).contains(pt):
-                    # plane through the face's first three vertices
-                    (x0, y0, z0), (x1, y1, z1), (x2, y2, z2) = lp[0], lp[1], lp[2]
-                    nx_ = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0)
-                    ny_ = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0)
-                    nz_ = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-                    if abs(ny_) > 1e-6:
-                        return y0 - (nx_ * (px - x0) + nz_ * (pz - z0)) / ny_
-            return low_y
-
-        for pg in _polys(outline, 2.0):
-            if o_flat:
-                # 0.28 m fascia so the slab reads as a roof, not as a sheet of paper
-                for ring in [pg.exterior] + list(pg.interiors):
-                    pts = list(ring.coords)
-                    for a, b in zip(pts[:-1], pts[1:]):
-                        push_quad(rb, (a[0], low_y - 0.28, a[1]), (b[0], low_y - 0.28, b[1]), (b[0], low_y, b[1]), (a[0], low_y, a[1]))
-                rb.extend(_flat_tris(pg, low_y - 0.28))
-            n_p = emit_posts(ch, pg, open_roof_y, sample_h, av_roofs)
-            roof_stats["posts"] += n_p
-            if n_p == 0:
-                roof_stats["open_noposts"] += 1
+        cuts.building()
+        cuts.open_roof(ch["roofs"][o_mat], ch["plinth"], o_tris, low_y if o_flat else None)
         roof_stats["open_roofs"] += 1
 
-    for gml_path in gml_files:
-        for event, elem in ET.iterparse(gml_path, events=("end",)):
-            if elem.tag.split("}")[-1] != "Building":
-                continue
-            gid = elem.attrib.get("{http://www.opengis.net/gml}id", "")
+    for sheet in BC.read_buildings(CITYGML_DIR):
+        for gid, obj_art, egid, has_parts, roof_rings, wall_rings in sheet:
             if gid and gid in seen_ids:
-                elem.clear()
                 continue
-
-            roof_rings = []
-            wall_rings = []
-            obj_art = ""
-            egid = ""
-            # Walk ALL descendants: complex buildings keep their surfaces (and OBJEKTART) inside
-            # consistsOfBuildingPart/BuildingPart instead of directly under the Building.
-            has_parts = False
-            for child in elem.iter():
-                ctag = child.tag.split("}")[-1]
-                if ctag == "BuildingPart":
-                    has_parts = True
-                elif "Attribute" in ctag:
-                    aname = child.attrib.get("name", "")
-                    if aname in ("OBJEKTART", "EGID"):
-                        for v in child:
-                            if v.text:
-                                # document order: the Building's own value wins over its parts'
-                                if aname == "OBJEKTART":
-                                    obj_art = obj_art or v.text.strip()
-                                else:
-                                    egid = egid or v.text.strip()
-                elif ctag in ("RoofSurface", "WallSurface"):
-                    for ext in child.iter("{http://www.opengis.net/gml}exterior"):
-                        for pl in ext.iter("{http://www.opengis.net/gml}posList"):
-                            if not pl.text:
-                                continue
-                            nums = [float(v) for v in pl.text.split()]
-                            if len(nums) >= 9:
-                                ring = [(nums[k], nums[k + 1], nums[k + 2]) for k in range(0, len(nums) - 2, 3)]
-                                (roof_rings if ctag == "RoofSurface" else wall_rings).append(ring)
-            elem.clear()
 
             if not roof_rings:
                 continue
@@ -2963,6 +2992,7 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                 continue
 
             ch = chunks[ck]
+            cuts.building()
             ch["bcount"] += 1
             total_exported += 1
 
@@ -3057,15 +3087,14 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
             # Roof parts with no wall beneath: underground lids become solid decks, shelters get posts
             draw_rings, extra_tris, lids, shelters = split_unsupported_roofs(roof_rings, av_roofs, lake_level, sample_h, roof_stats)
             for lid, lid_y in lids:
-                if emit_podium(chunks, ch, lid, lid_y, sample_h):
+                if emit_podium(chunks, ch, lid, lid_y, sample_h, cuts):
                     roof_stats["lids"] += 1
                 else:
                     roof_stats["lids_flush"] += 1
                 roof_stats["lid_m2"] += lid.area
             is_station = False  # a building whose roof reaches out over the tracks
-            front = None        # its longest wall that faces a street: sign and clock go there
+            cuts.posts(ch["plinth"], [sh for sh, _ in shelters])
             for sh, sh_y in shelters:
-                roof_stats["posts"] += emit_posts(ch, sh, lambda px, pz, y=sh_y: y, sample_h, av_roofs)
                 roof_stats["shelters"] += 1
                 if av_roofs.over_rail(sh):
                     is_station = True
@@ -3075,22 +3104,20 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                 roof_stats["parts"] += 1
 
             rb = ch["roofs"][roof_mat]
-            rb.extend(extra_tris)
+            cuts.roof(rb, extra_tris)
             for ring in draw_rings:
                 lpts = [to_l3(p) for p in ring]
                 # Level parts of a tiled or metal roof (annexes, terraces) are gravel, not tiles
                 target = ch["roofs"][3] if roof_mat not in (3, 4) and level_share([ring]) == 1.0 else rb
                 for a, b, c in triangulate_3d_ring(lpts):
-                    target.extend([a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]])
+                    cuts.roof(target, [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]])
 
             wb = ch["walls"][wall_mat]
             plinth = ch["plinth"]
             # GWR: flats with a secondary use (kat 1030), shops (1230) and hotels (1211) get shop fronts
             # on the walls that face a street
             has_shops = not is_site and not is_sacral and (gwr_kat == 1030 or gwr_klas in (1211, 1230))
-            placed_door = False
-            win_used = 0
-            # High-rises and long blocks get their windows facade by facade, up to the roof (after the loop)
+            # High-rises and long blocks get windows up to the roof (tall_windows.py)
             vis_tall = max_elev - lake_level - max(bldg_base_y, sample_h(lx, lz))
             tall_floor_h, tall_rows = TW.storeys(gwr_floors, vis_tall, win_style == 2, "Hochhaus" in obj_art)
             is_tall = not is_castle_wall and not is_site and TW.applies(obj_art, is_sacral, outline_length(roof_rings), vis_tall, tall_floor_h, tall_rows)
@@ -3098,11 +3125,10 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
             for ring in wall_rings:
                 lpts = [to_l3(p) for p in ring]
                 for a, b, c in triangulate_3d_ring(lpts):
-                    wb.extend([a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]])
+                    cuts.wall(wb, [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]])
 
                 ys = [p[1] for p in lpts]
-                w_min_y, w_max_y = min(ys), max(ys)
-                w_h = w_max_y - w_min_y
+                w_min_y = min(ys)
                 p_start = min(lpts, key=lambda p: (p[0], p[2]))
                 p_end = max(lpts, key=lambda p: (p[0], p[2]))
                 edge_len = math.hypot(p_end[0] - p_start[0], p_end[2] - p_start[2])
@@ -3112,115 +3138,7 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
                 mx_p = 0.5 * (p_start[0] + p_end[0])
                 mz_p = 0.5 * (p_start[2] + p_end[2])
                 if edge_len > 1.5 and (w_min_y <= bldg_base_y + 1.6 or w_min_y <= sample_h(mx_p, mz_p) + 0.6):
-                    dx_e = (p_end[0] - p_start[0]) / edge_len
-                    dz_e = (p_end[2] - p_start[2]) / edge_len
-                    nx_p, nz_p = dz_e, -dx_e
-                    if (mx_p - lx) * nx_p + (mz_p - lz) * nz_p < 0:
-                        nx_p, nz_p = -nx_p, -nz_p
-                    ins_x, ins_z = -nx_p * 0.05, -nz_p * 0.05
-                    sb = w_min_y - 2.6
-                    st = w_min_y + 0.04
-                    plinth.extend([
-                        p_start[0] + ins_x, sb, p_start[2] + ins_z,
-                        p_end[0] + ins_x, sb, p_end[2] + ins_z,
-                        p_end[0] + ins_x, st, p_end[2] + ins_z,
-                        p_start[0] + ins_x, sb, p_start[2] + ins_z,
-                        p_end[0] + ins_x, st, p_end[2] + ins_z,
-                        p_start[0] + ins_x, st, p_start[2] + ins_z,
-                    ])
-
-                if is_station and edge_len >= STATION_FRONT_MIN_LEN and w_h >= 4.5 and (front is None or edge_len > front[0]):
-                    sdx = (p_end[0] - p_start[0]) / edge_len
-                    sdz = (p_end[2] - p_start[2]) / edge_len
-                    snx, snz = sdz, -sdx
-                    if (mx_p - lx) * snx + (mz_p - lz) * snz < 0:
-                        snx, snz = -snx, -snz
-                    s_gnd = sample_h(mx_p + snx * 0.5, mz_p + snz * 0.5)
-                    if w_min_y <= s_gnd + 1.0 and faces_street(mx_p, mz_p, snx, snz):
-                        front = (edge_len, mx_p + snx * 0.2, min(w_max_y - 1.3, s_gnd + 6.5), mz_p + snz * 0.2, math.atan2(snx, snz))
-
-                # Never place apartment windows or doors on medieval defensive castle/city walls ('Mauer gross')!
-                if not is_tall and not is_castle_wall and not is_site and win_used < MAX_WINDOWS and edge_len >= 4.2 and w_h >= 3.2:
-                    dx = (p_end[0] - p_start[0]) / edge_len
-                    dz = (p_end[2] - p_start[2]) / edge_len
-                    nx, nz = dz, -dx
-                    mid_x = 0.5 * (p_start[0] + p_end[0])
-                    mid_z = 0.5 * (p_start[2] + p_end[2])
-                    if (mid_x - lx) * nx + (mid_z - lz) * nz < 0:
-                        nx, nz = -nx, -nz
-                    yaw = math.atan2(nx, nz)
-
-                    # Project wall polygon vertices into 2D (u along wall, y vertical) for 100% gable-safe window clipping!
-                    proj_uy = [((p[0] - p_start[0]) * dx + (p[2] - p_start[2]) * dz, p[1]) for p in lpts]
-
-                    shop_wall = has_shops and faces_street(mid_x, mid_z, nx, nz)
-                    spacing = 3.4 if (win_style == 2 or shop_wall) else 3.1
-                    cols = min(MAX_COLUMNS, max(1, int((edge_len - 1.5) / spacing)))
-                    local_gnd = sample_h(mid_x + nx * 0.5, mid_z + nz * 0.5)
-                    base_floor_y = max(w_min_y, local_gnd)
-
-                    if gwr_floors and gwr_floors >= 1:
-                        vis_h = max(3.0, (max_elev - lake_level) - max(bldg_base_y, local_gnd))
-                        floor_h = max(2.55, min(3.65, (vis_h - 0.8) / max(1, gwr_floors)))
-                        max_floors = min(6, gwr_floors)
-                    else:
-                        floor_h = 3.25 if win_style == 2 else 2.95
-                        max_floors = min(5, max(1, int((w_max_y - 1.0 - base_floor_y) / floor_h)))
-
-                    base_wy = base_floor_y + min(1.85, floor_h * 0.58)
-
-                    for ci in range(cols):
-                        if win_used >= MAX_WINDOWS:
-                            break
-                        t = (ci + 1) / (cols + 1)
-                        u_col = t * edge_len
-
-                        # Exact upper & lower wall polygon boundary at horizontal coordinate u_col!
-                        col_ys = []
-                        n_uy = len(proj_uy)
-                        for k in range(n_uy):
-                            ua, ya = proj_uy[k]
-                            ub, yb = proj_uy[(k + 1) % n_uy]
-                            if (ua <= u_col <= ub) or (ub <= u_col <= ua):
-                                du = ub - ua
-                                if abs(du) > 1e-4:
-                                    col_ys.append(ya + (yb - ya) * ((u_col - ua) / du))
-                        if len(col_ys) < 2:
-                            continue
-                        col_bot_y = min(col_ys)
-                        col_top_y = max(col_ys)
-                        # Also leave generous margin inside sloped gable edges!
-                        if col_top_y - col_bot_y < 2.8:
-                            continue
-
-                        wx = p_start[0] + (p_end[0] - p_start[0]) * t + nx * 0.14
-                        wz = p_start[2] + (p_end[2] - p_start[2]) * t + nz * 0.14
-                        for fl in range(max_floors):
-                            wy = base_wy + fl * floor_h
-                            # Gable-safe ceiling check: window top (+0.95m) & bottom (-0.85m) must stay strictly inside polygon!
-                            if wy + 0.95 > col_top_y or wy - 0.85 < col_bot_y:
-                                continue
-                            ground_floor = fl == 0 and col_bot_y <= max(bldg_base_y, local_gnd) + 1.8
-                            floor_y = max(col_bot_y, local_gnd)
-                            if ground_floor and not placed_door and ci == cols // 2:
-                                placed_door = True
-                                if win_style == 2 or has_shops:
-                                    ch["windows"].extend([wx, floor_y + 1.25, wz, yaw, float(WIN_ENTRANCE)])
-                                    win_used += 1
-                                else:
-                                    ch["doors"].extend([wx, floor_y + 1.15, wz, yaw])
-                                continue
-                            # A shop front needs a level pavement and head room under the first floor
-                            if ground_floor and shop_wall and floor_y + 2.7 <= col_top_y and abs(local_gnd - sample_h(wx, wz)) < 0.45:
-                                ch["windows"].extend([wx, floor_y + 1.45, wz, yaw, float(WIN_SHOP)])
-                                win_used += 1
-                                continue
-                            ch["windows"].extend([wx, wy, wz, yaw, float(win_style)])
-                            win_used += 1
-
-            if front is not None:
-                station_fronts.append({"x": round(front[1], 2), "y": round(front[2], 2), "z": round(front[3], 2),
-                                       "yaw": round(front[4], 4), "len": round(front[0], 1)})
+                    cuts.skirt(plinth, p_start, p_end, w_min_y, (lx, lz))
 
             # Footprint from what is actually drawn as building (lids have their own collider)
             fp_rings = roof_rings
@@ -3232,25 +3150,34 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
             fp_stats[fp_src] = fp_stats.get(fp_src, 0) + 1
             if not fps:
                 fps = [shp_box(lx - span_x * 0.5, lz - span_z * 0.5, lx + span_x * 0.5, lz + span_z * 0.5)]
+            cuts.footprint(fps)
             for fp in fps:
                 add_collider(chunks, fp)
-            if is_tall:
-                loc = [[[(p[0] - ORIGIN_E, p[2] - lake_level, -(p[1] - ORIGIN_N)) for p in ring] for ring in rings] for rings in (draw_rings, wall_rings)]
-                t_wins, t_doors = TW.place(HX.HeroShape(loc[0], loc[1], unary_union(fps), sample_h), win_style, tall_floor_h, tall_rows,
-                                           gwr_klas in (1121, 1122, 1130) or gwr_kat in (1020, 1030), has_shops, faces_street)
-                for rec_w in t_wins:
-                    ch["windows"].extend(rec_w)
-                for rec_d in t_doors:
-                    ch["doors"].extend(rec_d)
-                roof_stats["tall"] = roof_stats.get("tall", 0) + 1
-                roof_stats["tall_recs"] = roof_stats.get("tall_recs", 0) + len(t_wins)
+            # Windows, doors, signs and hero extras follow when all buildings are read (openings.py)
             hero_key = egid if egid in hero_defs else gid
-            if hero_key in hero_defs:
-                heroes_out.append(hero_record(hero_key, hero_defs[hero_key], roof_rings, wall_rings, fps, sample_h, lake_level, faces_street))
+            jobs.append(OP.Job(ck=ck, obj=cuts.n - 1, body=fps, glaze=not is_castle_wall and not is_site,
+                               style=win_style, shops=has_shops, floors=gwr_floors, top=max_elev - lake_level, base=bldg_base_y,
+                               tall=(tall_floor_h, tall_rows) if is_tall else None, flats=gwr_klas in (1121, 1122, 1130) or gwr_kat in (1020, 1030),
+                               station=is_station, hero=(hero_key, roof_rings, wall_rings) if hero_key in hero_defs else None))
             if building_dump is not None:
                 building_dump.append({"egid": egid, "gid": gid, "x": round(lx, 1), "z": round(lz, 1), "h": round(total_h, 1),
                                       "baseY": round(bldg_base_y, 1), "area": round(sum(fp.area for fp in fps)), "art": obj_art,
                                       "addr": (gwr or {}).get("addr"), "klas": gwr_klas, "year": gwr_year})
+    BC.forget_buildings()
+
+    # Every building is known now: cut them where they run into each other, stand the posts, write the buffers
+    cuts.write()
+
+    def make_hero(job, clear, door):
+        rec, taken, panes = hero_record(job.hero[0], hero_defs[job.hero[0]], job.hero[1], job.hero[2], job.body, sample_h, lake_level, faces_street, clear, door)
+        heroes_out.append(rec)
+        return taken, panes
+
+    # Openings go into the walls that are left
+    for job in jobs:
+        job.walls = cuts.drawn_walls(job.obj)
+    station_fronts = OP.place_all(chunks, jobs, drawn or OP.Drawn.from_chunks(chunks), OP.Ground(mesh_h.corner, MESH_HALF),
+                                  street_lines, STATION_FRONT_MIN_LEN, make_hero, roof_stats)
 
     for missing in sorted(set(hero_defs) - {h["egid"] for h in heroes_out}):
         print(f"[heroes] {missing} from heroes.json is not a drawn building")
@@ -3300,11 +3227,12 @@ def parse_citygml_chunks(lake_level, sample_h, trees_by_chunk, wall_colliders=()
 
     print(f"[citygml] exported {total_exported} surveyed buildings ({gwr_matched} joined to official BFS GWR!) + {len(station_canopies)} open canopies + {total_trees} trees in {len(active_chunks)} 500m chunks ({total_kb/1024:.2f} MB)")
     print(f"[roofs] {roof_stats['lids']} underground lids -> solid decks, {roof_stats['lids_flush']} flush lids left to the terrain ({roof_stats['lid_m2']:.0f} m2 no longer floating); "
-          f"{roof_stats['open_roofs']} open roofs + {roof_stats['shelters']} attached shelters on {roof_stats['posts']} posts; "
+          f"{roof_stats['open_roofs']} open roofs + {roof_stats['shelters']} attached shelters; "
           f"{roof_stats['parts']} multi-part buildings; {roof_stats['sites']} construction sites")
     print(f"[roofs] left as roof over underground buildings: {roof_stats['ug_high_m2']:.0f} m2 more than 2.5 m above ground (cantilevers), {roof_stats['ug_small_m2']:.0f} m2 in slivers < 25 m2; "
-          f"{roof_stats['open_low']} wall-less roofs below 2 m skipped, {roof_stats['open_noposts']} open roof pieces without any post; {len(station_fronts)} station fronts")
-    print(f"[windows] {roof_stats.get('tall', 0)} tall or long buildings glazed facade by facade ({roof_stats.get('tall_recs', 0)} records)")
+          f"{roof_stats['open_low']} wall-less roofs below 2 m skipped; {len(station_fronts)} station fronts")
+    print(f"[windows] {sum(len(ch['windows']) for ch in chunks.values()) // 5} windows and {roof_stats.get('doors', 0)} doors ({roof_stats.get('no_door', 0)} buildings without a place for one); "
+          f"{roof_stats.get('tall', 0)} tall or long buildings with {roof_stats.get('tall_recs', 0)} records")
     print(f"[colliders] exact building footprints: {fp_stats.get('walls', 0)} from drawn wall lines, {fp_stats.get('roof', 0)} from roof outline (walls not closed)")
     return active_chunks, monuments, station_canopies, station_fronts, heroes_out
 
@@ -3405,6 +3333,30 @@ def apply_tlm_stop_corrections(transit_stops, sample_h, rail_2d, major_roads_2d,
     if corrected:
         print(f"[transit] applied {corrected} swissTLM3D TLM_HALTESTELLE stop corrections (>{misplaced:.0f} m, max shift {max_shift:.1f} m)")
     return corrected
+
+
+# The standard shelters app/src/v3/transit.ts sets beside a stop: (distance from the stop, width, length)
+STOP_SHELTER = {"bus": (2.6, 1.5, 3.4), "funicular": (4.2, 3.8, 10.8)}
+
+
+def mark_roofed_stops(stops):
+    """Marks the stops whose standard shelter would stand under or inside a surveyed roof (`roofed`): the game leaves
+    it out there. Reads the roofs from the finished chunk files."""
+    roofs = shapely.polygons(OP.Drawn.from_files(CHUNK_DIR).roofs[:, :, [0, 2]])
+    tree = shapely.STRtree(roofs)
+    n = 0
+    for s in stops:
+        if s["mode"] not in STOP_SHELTER:
+            continue
+        off, w, l = STOP_SHELTER[s["mode"]]
+        c, k = math.cos(s["yaw"]), math.sin(s["yaw"])
+        x, z = s["x"] - c * off, s["z"] + k * off
+        spot = Polygon([(x + a * c + b * k, z - a * k + b * c) for a, b in ((-w / 2, -l / 2), (w / 2, -l / 2), (w / 2, l / 2), (-w / 2, l / 2))])
+        over = shapely.union_all(shapely.intersection(roofs[tree.query(spot, predicate="intersects")], spot))
+        if over.area > 0.1 * spot.area:
+            s["roofed"] = True
+            n += 1
+    print(f"[transit] {n} stops already have a surveyed roof: no standard shelter there")
 
 
 def extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_lines):
@@ -3674,10 +3626,14 @@ def main():
         carve_stream_beds(rel, cols, rows, step, tlm_streams, tlm_roads, rail_info["d_surf"])
     settle_lake_level(rel, cols, rows, step)
     sample_h = make_sampler(rel, cols, rows, step)
-    track_h = make_track_height(carved_tracks, sample_h)
+    BC.settle_ground(rel, step, sample_h, make_mesh_sampler(sample_h), lake_level, CITYGML_DIR, footprint_polygons)
 
     # Save finalized CARVED 4m heightmap (751 x 1126 Uint16 = ~1.65 MB, 2cm precision!)
     q = np.clip(np.round((rel + 10.0) * 50.0), 0, 65535).astype(np.uint16)
+    drop_stray_lake_cells(q)
+    # From here on everything is placed on the ground as it is stored, like in the game and the later bakes
+    sample_h = make_sampler(q / 50.0 - 10.0, cols, rows, step)
+    track_h = make_track_height(carved_tracks, sample_h)
     hm_path = os.path.join(OUT_DIR, "terrain_height_4m.bin")
     q.tofile(hm_path)
     print(f"[dem] saved CARVED 4m heightmap -> {hm_path} ({os.path.getsize(hm_path)/1024:.1f} KB)")
@@ -3690,15 +3646,14 @@ def main():
 
     render_tracks = split_tracks_at_spans(dedupe_render_tracks(carved_tracks, [sbb_2d, fun_2d]))
 
-    rivers_3d, river_widths, river_names = build_rivers(tlm_streams, sample_h, rivers_2d)
-    bank_walls = load_tlm_bank_works(lake_level) if tlm_streams else []
-
     if tlm_roads:
         road_bridges_3d, _ = build_tlm_road_bridges(tlm_roads, sample_h, road_bridges_2d)
     else:
         road_bridges_3d = [vt_bridge_deck(kind, resample_polyline(p, 6.0), sample_h) for kind, p in road_bridges_2d_filter(road_bridges_2d)]
     tunnel_portals, _ = build_tlm_tunnel_portals(tlm_roads, load_tlm_rail_tunnels(lake_level), sample_h, carved_tracks,
                                                  road_bridges_3d, rail_tunnels_2d, road_tunnels_2d)
+    rivers_3d, river_widths, river_names = build_rivers(tlm_streams, sample_h, rivers_2d, tunnel_portals)
+    bank_walls = load_tlm_bank_works(lake_level) if tlm_streams else []
     ww_lines = load_wanderwege_lines()
 
     # 3. Bake 100% Amtliche Vermessung 512x512 ground surface maps + swisstopo Wanderwege per 500m chunk!
@@ -3713,15 +3668,17 @@ def main():
         add_extra_trees(trees_by_chunk, sample_h)
     # AV structures are baked first so their wall outlines can go into the chunk collider buffers
     wall_colliders = []
-    build_av_structures(sample_h, wall_colliders, road_bridges=road_bridges_3d,
-                        rail_bridges=[t["pts"] for t in render_tracks if t["bridge"]])
+    mesh_h = make_mesh_sampler(sample_h, tunnel_portals)
+    build_av_structures(sample_h, wall_colliders, road_bridges=road_bridges_3d, rail_tracks=render_tracks,
+                        rivers=rivers_3d, river_widths=river_widths, mesh_h=mesh_h)
     active_chunks, monuments, station_canopies, station_fronts, heroes = parse_citygml_chunks(
         lake_level, sample_h, trees_by_chunk, wall_colliders, no_post_lines=[tr["pts"] for tr in carved_tracks],
         street_lines=([r["pts"] for r in tlm_roads if r["level"] == "surface" and not r["foot"] and r["w"] >= 4.0]
-                      if tlm_roads else [pts for cls, pts in road_lines if cls not in ("path", "track")]))
+                      if tlm_roads else [pts for cls, pts in road_lines if cls not in ("path", "track")]), mesh_h=mesh_h)
 
     # 5. Extract road/rail-aligned BAV transit stops, Wanderwege signposts/fences & real Zug Stadtmobiliar + 3D AV Einzelobjekte!
     transit_stops, props = extract_aligned_transit_and_props(sample_h, carved_tracks, road_lines, ww_lines)
+    mark_roofed_stops(transit_stops)
     bus_routes, ship_route = select_bus_and_ship_routes(sample_h, road_lines, transit_stops)
 
     manifest = {
@@ -3746,10 +3703,10 @@ def main():
         "stationCanopies": station_canopies,
         "stationFronts": station_fronts,
         "heroes": heroes,
-        "roadBridges": road_bridges_3d,
+        "roadBridges": clip_items(road_bridges_3d),
         "tunnelPortals": tunnel_portals,
         "transitStops": transit_stops,
-        "railTracks": render_tracks,
+        "railTracks": clip_items(render_tracks),
         "sbbTrainPath": sbb_anim,
         "zbbFunicularPath": fun_anim,
         "busRoutes": bus_routes,

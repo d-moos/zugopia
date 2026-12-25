@@ -8,6 +8,9 @@ from shapely.geometry import Polygon, MultiPolygon, LineString
 from shapely.ops import unary_union
 
 import region as R
+from av_bridges import BEAM_REACH, SLAB, PlateRule
+from av_shapes import add_wall, ground_range, largest, polygon_parts, rings, wall_outline
+from map_box import clip_polygon
 
 # the map being built (--region, see region.py)
 RAW_DIR = R.RAW_DIR
@@ -184,7 +187,7 @@ def extract_polygons(geom):
             yield from extract_polygons(g)
 
 
-def build_staircase_mesh(stair_buf, cheek_buf, pg: Polygon, sample_h):
+def build_staircase_mesh(stair_buf, cheek_buf, pg: Polygon, sample_h, ground):
     """
     Build terrain-conforming, polygon-clipped 3D outdoor steps for a surveyed AV 'wichtige_Treppe':
     - Fits the local terrain slope plane to align steps with true elevation contours
@@ -229,7 +232,8 @@ def build_staircase_mesh(stair_buf, cheek_buf, pg: Polygon, sample_h):
 
     ux, uz = a / grad_mag, b / grad_mag
 
-    # For clean rectangular staircases, snap climb axis to MRR if within ~25 deg of terrain gradient
+    # For clean rectangular staircases, snap climb axis to MRR if within ~25 deg of terrain gradient,
+    # or up to 45 deg off where the flight still climbs that way: steps cut slantwise look broken
     mrr = pg_s.minimum_rotated_rectangle
     if mrr.geom_type == "Polygon" and mrr.area > 1e-4:
         fill_ratio = pg_s.area / mrr.area
@@ -247,8 +251,14 @@ def build_staircase_mesh(stair_buf, cheek_buf, pg: Polygon, sample_h):
                     if abs(dot) > best_dot:
                         best_dot = abs(dot)
                         best_dir = (dx, dz) if dot >= 0 else (-dx, -dz)
-                if best_dir is not None and best_dot >= 0.90:
-                    ux, uz = best_dir
+                if best_dir is not None:
+                    dx, dz = best_dir
+                    run = [p[0] * dx + p[1] * dz for p in ext_pts]
+                    wide = [p[1] * dx - p[0] * dz for p in ext_pts]
+                    run, wide = max(run) - min(run), max(wide) - min(wide)
+                    climbs = (a * dx + b * dz) * run >= 0.32 and min(run - 1.2, wide - 0.8) >= 0 and abs(b * dx - a * dz) * wide <= 1.2
+                    if best_dot >= 0.90 or (best_dot >= 0.70 and climbs):
+                        ux, uz = best_dir
 
     # Perpendicular horizontal axis v
     vx, vz = -uz, ux
@@ -270,7 +280,10 @@ def build_staircase_mesh(stair_buf, cheek_buf, pg: Polygon, sample_h):
     if dh_plane < 0.30:
         return False
 
-    n_steps = max(3, min(12, int(round(dh_plane / 0.24))))
+    # The steps stand on the drawn ground, which is smoother than the heights the flight was found with
+    drawn = fit_terrain_plane(sample_pts, ground)
+    climb = max(0.4, (drawn[0] * ux + drawn[1] * uz) * climb_len)
+    n_steps = max(2, min(12, int(round(climb / 0.2))))
     n_steps = min(n_steps, max(2, int(climb_len / 0.42)))
     if n_steps < 2:
         return False
@@ -307,18 +320,16 @@ def build_staircase_mesh(stair_buf, cheek_buf, pg: Polygon, sample_h):
             if len(p_pts) < 3:
                 continue
             p_c = p_simp.representative_point()
-            hs_part = [sample_h(p[0], p[1]) for p in p_pts]
-            hs_part.append(sample_h(p_c.x, p_c.y))
-            h_min_p = min(hs_part)
-            h_max_p = max(hs_part)
+            h_min_p, h_max_p = ground_range(p_simp, ground, 0.5)
 
             # Tread sits cleanly above local ground on the entire slice (no sawtooth burial)
             # while staying closely anchored to the terrain (no floating blocks)
-            plane_h = a * p_c.x + b * p_c.y + c_plane + 0.14
+            plane_h = drawn[0] * p_c.x + drawn[1] * p_c.y + drawn[2] + 0.14
             yt = max(h_max_p + 0.05, min(plane_h, h_min_p + 0.45))
-            yt = max(0.42, yt)
+            if h_max_p > R.LAKE_FLOOR:  # above the water, except on dry land lower than the lake
+                yt = max(0.42, yt)
             if prev_yt > -1e8 and yt < prev_yt + 0.06:
-                yt = min(prev_yt + 0.12, h_max_p + 0.35)
+                yt = max(min(prev_yt + 0.12, h_max_p + 0.35), h_max_p + 0.05)
             prev_yt = yt
 
             bot_y = h_min_p - 0.45
@@ -335,10 +346,10 @@ BRIDGE_DECK_COVER = 0.8   # share of an AV footbridge outline under a drawn deck
 ROAD_DECK_COVER = 0.4
 # Edge beams and railings are filed as their own thin outline just beside the deck: part of the same bridge.
 EDGE_BEAM_WIDTH = 1.0  # mean width (2 * area / perimeter)
-BEAM_TO_SLAB = 0.3  # a thin outline this close to a dropped deck slab is its edge beam
 EDGE_BEAM_REACH = 1.5  # beyond the deck area (which already includes BRIDGE_DECK_MARGIN)
 
 
+LEFT_TO_DECK = "left to a drawn deck"
 RAIL_DECK_HALF_W = 2.35 + 1.6  # ballast half-width drawn by transit.ts + the surveyed deck's edge beams
 RAIL_DECK_COVER = 0.6  # rail bridge edge beams are long thin strips that run on past the span onto the abutments
 
@@ -362,7 +373,8 @@ def bridge_deck_area(road_bridges, rail_bridges=None):
     return unary_union(decks) if decks else None
 
 
-def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_bridges=None):
+def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_tracks=None, rivers=None,
+                        river_widths=None, mesh_h=None):
     """
     If `wall_colliders` is a list, the plan outlines of all drawn thin 'Mauer' walls are appended
     to it as shapely Polygons (with staircases & footbridges cut out so they stay passable).
@@ -370,9 +382,13 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
     `road_bridges` (manifest.roadBridges) are the decks drawn at their surveyed 3D level. An AV
     footbridge outline lying under one is the same bridge: its flat slab would sit below the arched
     deck, so it is not drawn (it still counts as a passage through wall colliders).
-    `rail_bridges` (point lists of the `bridge` pieces of manifest.railTracks) do the same for rail
-    bridges: AV files their decks and edge beams as 'Bruecke_Passerelle' too, and drawn as footbridge
-    slabs they would lie on the road under the span.
+    The `bridge` pieces of `rail_tracks` (manifest.railTracks) do the same for rail bridges: AV files
+    their decks and edge beams as 'Bruecke_Passerelle' too, and drawn as footbridge slabs they would lie
+    on the road under the span. Of the rest only those are drawn where something passes below, such as an
+    open stream (`rivers`, manifest.rivers): see av_bridges.py.
+
+    `sample_h` is the 4 m heightmap (what is lake, what is worth drawing), `mesh_h` the coarser ground the
+    game draws (make_mesh_sampler): walls, steps and plates stand on that one, or they would sink into it.
 
     Parse all 50 ms:SOSF Amtliche Vermessung tiles and bake compact 3D meshes into av_structures.bin:
     - Retaining walls & stone courtyard walls ('Mauer')
@@ -386,8 +402,17 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
     pier_wood = []
     pier_posts = []
 
+    def ground(x, z):
+        """Drawn ground, but no lower than the lake surface (the mesh dips to -1.8 under the lake)."""
+        m, h = (mesh_h or sample_h)(x, z), sample_h(x, z)
+        return m if h <= R.LAKE_FLOOR else max(m, min(h, 0.24))
+
+    def is_lake(x, z):
+        return R.LAKE_FLOOR < sample_h(x, z) <= 0.14
+
     seen = set()
     cnt_wall = cnt_stair = cnt_pier = cnt_bridge = cnt_bridge_dup = 0
+    rail_bridges = [t["pts"] for t in rail_tracks or [] if t.get("bridge")]
     deck_area = bridge_deck_area(road_bridges, rail_bridges)
     rail_deck_area = bridge_deck_area(None, rail_bridges)
     road_deck_area = bridge_deck_area(road_bridges)
@@ -417,97 +442,88 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
             if art not in ("Mauer", "wichtige_Treppe", "Landungssteg", "Bruecke_Passerelle"):
                 continue
 
-            for ext_el in elem.iter("{http://www.opengis.net/gml}exterior"):
-                for pl in ext_el.iter("{http://www.opengis.net/gml}posList"):
-                    if not pl.text:
+            for pts, holes in rings(elem, lv95_to_local):
+                cx = sum(p[0] for p in pts) / len(pts)
+                cz = sum(p[1] for p in pts) / len(pts)
+                if not (MIN_X + 8 <= cx <= MAX_X - 8 and MIN_Z + 8 <= cz <= MAX_Z - 8):
+                    continue
+
+                pg = Polygon(pts)
+                if not pg.is_valid:
+                    pg = pg.buffer(0)
+                if pg.is_empty or pg.geom_type != "Polygon":
+                    continue
+                pg = largest(clip_polygon(pg))
+                if pg is None:
+                    continue
+
+                if art == "Mauer":
+                    if pg.area < 2.2 or pg.area > 900.0:
                         continue
-                    nums = [float(v) for v in pl.text.split()]
-                    if len(nums) < 6:
+                    # (this coarse outline only decides what is worth drawing, see wall_outline)
+                    simp = pg.simplify(0.38, preserve_topology=True)
+                    if simp.is_empty or simp.geom_type != "Polygon":
                         continue
-                    pts = [lv95_to_local(nums[k], nums[k + 1]) for k in range(0, len(nums) - 1, 2)]
-                    cx = sum(p[0] for p in pts) / len(pts)
-                    cz = sum(p[1] for p in pts) / len(pts)
-                    if not (MIN_X + 8 <= cx <= MAX_X - 8 and MIN_Z + 8 <= cz <= MAX_Z - 8):
+                    spts = list(simp.exterior.coords)[:-1]
+                    if len(spts) < 3 or len(spts) > 36:
                         continue
-
-                    pg = Polygon(pts)
-                    if not pg.is_valid:
-                        pg = pg.buffer(0)
-                    if pg.is_empty or pg.geom_type != "Polygon":
+                    hs = [sample_h(p[0], p[1]) for p in spts]
+                    min_h, max_h = min(hs), max(hs)
+                    if max_h < 0.3:
                         continue
+                    slope_dh = max_h - min_h
+                    if slope_dh < 0.38 and pg.area < 4.0:
+                        continue  # skip tiny flat garden curbs to keep triangle count lean!
+                    # A wall round a yard comes as an outline with the yard as its hole
+                    whole = pg.difference(unary_union([Polygon(h).buffer(0) for h in holes])) if holes else pg
+                    for part in polygon_parts(whole):
+                        outline = wall_outline(part)
+                        if part.area >= 0.1 and add_wall(wall_sides, wall_caps, outline, ground):
+                            wall_outlines.append(outline)
+                    cnt_wall += 1
 
-                    if art == "Mauer":
-                        if pg.area < 2.2 or pg.area > 900.0:
-                            continue
-                        simp = pg.simplify(0.38, preserve_topology=True)
-                        if simp.is_empty or simp.geom_type != "Polygon":
-                            continue
-                        spts = list(simp.exterior.coords)[:-1]
-                        if len(spts) < 3 or len(spts) > 36:
-                            continue
-                        hs = [sample_h(p[0], p[1]) for p in spts]
-                        min_h, max_h = min(hs), max(hs)
-                        if max_h < 0.3:
-                            continue
-                        slope_dh = max_h - min_h
-                        if slope_dh < 0.38 and pg.area < 4.0:
-                            continue  # skip tiny flat garden curbs to keep triangle count lean!
-                        if slope_dh <= 0.85:
-                            top_y = (max_h + 0.52) if slope_dh >= 0.38 else (max_h + 0.88)
-                            bot_y = min_h - 0.65
-                            extrude_prism(wall_sides, wall_caps, spts, bot_y, top_y)
-                        else:
-                            # Hillside retaining wall: subdivide long spans and hug terrain slope
-                            wpts = subdivide_ring(spts, max_seg_len=5.0)
-                            whs = [sample_h(p[0], p[1]) for p in wpts]
-                            top_ys = [max(0.45, h + 0.65) for h in whs]
-                            bot_ys = [h - 0.75 for h in whs]
-                            extrude_prism(wall_sides, wall_caps, wpts, bot_ys, top_ys)
-                        cnt_wall += 1
-                        wall_outlines.append(Polygon(spts))
+                elif art == "wichtige_Treppe":
+                    if pg.area < 2.4 or pg.area > 420.0:
+                        continue
+                    if R.LAKE_FLOOR < sample_h(cx, cz) < 0.35:
+                        continue
+                    passage_outlines.append(pg)
+                    if build_staircase_mesh(stair_treads, wall_sides, pg, sample_h, ground):
+                        cnt_stair += 1
 
-                    elif art == "wichtige_Treppe":
-                        if pg.area < 2.4 or pg.area > 420.0:
-                            continue
-                        if R.LAKE_FLOOR < sample_h(cx, cz) < 0.35:
-                            continue
-                        passage_outlines.append(pg)
-                        if build_staircase_mesh(stair_treads, wall_sides, pg, sample_h):
-                            cnt_stair += 1
+                elif art == "Landungssteg":
+                    if pg.area < 3.0 or pg.area > 1800.0:
+                        continue
+                    simp = pg.simplify(0.35, preserve_topology=True)
+                    if simp.is_empty or simp.geom_type != "Polygon":
+                        continue
+                    spts = list(simp.exterior.coords)[:-1]
+                    if len(spts) < 3:
+                        continue
+                    # Surveyed Lake Zug piers sit right over the water at +0.94m!
+                    extrude_prism(pier_wood, pier_wood, spts, 0.22, 0.94)
+                    # Place wooden mooring pilings every ~5.5m along pier perimeter
+                    for i in range(len(spts)):
+                        p0 = spts[i]
+                        p1 = spts[(i + 1) % len(spts)]
+                        elen = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+                        if elen >= 2.2:
+                            n_p = max(1, int(elen / 5.5))
+                            for k in range(n_p):
+                                t = (k + 0.5) / n_p
+                                px = p0[0] + (p1[0] - p0[0]) * t
+                                pz = p0[1] + (p1[1] - p0[1]) * t
+                                if sample_h(px, pz) < 0.65:
+                                    pier_posts.extend([round(px, 2), 0.55, round(pz, 2)])
+                    cnt_pier += 1
 
-                    elif art == "Landungssteg":
-                        if pg.area < 3.0 or pg.area > 1800.0:
-                            continue
-                        simp = pg.simplify(0.35, preserve_topology=True)
-                        if simp.is_empty or simp.geom_type != "Polygon":
-                            continue
-                        spts = list(simp.exterior.coords)[:-1]
-                        if len(spts) < 3:
-                            continue
-                        # Surveyed Lake Zug piers sit right over the water at +0.94m!
-                        extrude_prism(pier_wood, pier_wood, spts, 0.22, 0.94)
-                        # Place wooden mooring pilings every ~5.5m along pier perimeter
-                        for i in range(len(spts)):
-                            p0 = spts[i]
-                            p1 = spts[(i + 1) % len(spts)]
-                            elen = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
-                            if elen >= 2.2:
-                                n_p = max(1, int(elen / 5.5))
-                                for k in range(n_p):
-                                    t = (k + 0.5) / n_p
-                                    px = p0[0] + (p1[0] - p0[0]) * t
-                                    pz = p0[1] + (p1[1] - p0[1]) * t
-                                    if sample_h(px, pz) < 0.65:
-                                        pier_posts.extend([round(px, 2), 0.55, round(pz, 2)])
-                        cnt_pier += 1
-
-                    elif art == "Bruecke_Passerelle":
-                        if pg.area < 5.0 or pg.area > 1200.0:
-                            continue
-                        simp = pg.simplify(0.4, preserve_topology=True)
-                        if simp.is_empty or simp.geom_type != "Polygon":
-                            continue
-                        footbridges.append((pg, list(simp.exterior.coords)[:-1], cx, cz))
+                elif art == "Bruecke_Passerelle":
+                    if pg.area < 5.0 or pg.area > 1200.0:
+                        continue
+                    simp = pg.simplify(0.4, preserve_topology=True)
+                    if simp.is_empty or simp.geom_type != "Polygon":
+                        continue
+                    footbridges.append((pg, list(simp.exterior.coords)[:-1], cx, cz))
 
     # Footbridges come last: an edge beam is judged together with the deck slab it belongs to.
     def is_thin(pg):
@@ -522,33 +538,43 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
                                 (road_deck_area, ROAD_DECK_COVER))
         )
 
-    covered = [drawn_elsewhere(f[0]) for f in footbridges]
-    dropped_decks = unary_union([f[0] for f, c in zip(footbridges, covered) if c and not is_thin(f[0])])
+    rule = PlateRule(ground, is_lake, road_bridges or (), rail_tracks or (), rivers or (), river_widths or [3.0] * len(rivers or ()))
+    verdicts = []
+    for pg, spts, _, _ in footbridges:
+        share = max((pg.intersection(a).area / pg.area for a in (road_deck_area, rail_deck_area) if a is not None), default=0.0)
+        verdicts.append((LEFT_TO_DECK, None, None) if drawn_elsewhere(pg) else rule.judge(pg, share))
 
-    for (pg, spts, cx, cz), is_covered in zip(footbridges, covered):
-        if is_covered or (is_thin(pg) and not dropped_decks.is_empty and pg.distance(dropped_decks) <= BEAM_TO_SLAB):
+    # An edge beam or railing filed beside a slab goes the way of that slab: left out, or part of the plate.
+    slabs = [k for k, f in enumerate(footbridges) if not is_thin(f[0])]
+    beams = {}
+    for i, (pg, _, _, _) in enumerate(footbridges):
+        if not is_thin(pg) or verdicts[i][0] == LEFT_TO_DECK:
+            continue
+        near = min(slabs, key=lambda k: pg.distance(footbridges[k][0]), default=None)
+        if near is not None and pg.distance(footbridges[near][0]) <= BEAM_REACH:
+            verdicts[i] = ("edge beam of a slab", None, None)
+            beams.setdefault(near, []).append(pg)
+
+    why = {}
+    for i, ((pg, spts, _, _), (dropped, kept, deck)) in enumerate(zip(footbridges, verdicts)):
+        passage_outlines.append(Polygon(spts) if len(spts) >= 3 else pg)
+        if not dropped and not 3 <= len(spts) <= 32:
+            dropped = "outline too complex"
+        reason = "not drawn: " + dropped if dropped else "plate over " + kept
+        why[reason] = why.get(reason, 0) + 1
+        if dropped:
             cnt_bridge_dup += 1
-            passage_outlines.append(Polygon(spts) if len(spts) >= 3 else pg)
-        elif 3 <= len(spts) <= 32:
-            # Kept although it touches a deck: listed so a new map area shows misses of the rules above.
-            if road_deck_area is not None and pg.distance(road_deck_area) <= EDGE_BEAM_REACH:
-                print(f"[av_sosf] footbridge slab kept beside a drawn deck at x={cx:.0f} z={cz:.0f} "
-                      f"({pg.area:.0f} m2, {pg.intersection(road_deck_area).area / pg.area:.0%} on deck)")
-            hs = [sample_h(p[0], p[1]) for p in spts]
-            slope_dh = max(hs) - min(hs)
-            if slope_dh <= 1.2:
-                deck_top = max(0.95, max(hs) + 0.48)
-                extrude_prism(wall_sides, wall_caps, spts, deck_top - 0.48, deck_top)
-            else:
-                a, b, c_pl = fit_terrain_plane(spts, sample_h)
-                top_ys = [
-                    max(0.95, max(h + 0.28, a * p[0] + b * p[1] + c_pl + 0.48))
-                    for p, h in zip(spts, hs)
-                ]
-                bot_ys = [ty - 0.48 for ty in top_ys]
-                extrude_prism(wall_sides, wall_caps, spts, bot_ys, top_ys)
-            cnt_bridge += 1
-            passage_outlines.append(Polygon(spts))
+            continue
+        if beams.get(i):
+            # (closes the hairline between the two outlines)
+            pg = largest(unary_union([pg, *beams[i]]).buffer(BEAM_REACH / 2, join_style=2).buffer(-BEAM_REACH / 2, join_style=2))
+            spts = list(pg.simplify(0.4).exterior.coords)[:-1]
+        low = 0.95 if any(is_lake(*p) for p in spts) or kept == "the lake" else -math.inf  # like the piers
+        top_ys = [max(low, float(y)) for y in deck.top(spts, rule.waters(pg))]
+        extrude_prism(wall_sides, wall_caps, spts, [y - SLAB for y in top_ys], top_ys)
+        cnt_bridge += 1
+    for reason, n in sorted(why.items(), key=lambda q: -q[1]):
+        print(f"[av_sosf]   {n:4d} bridge outlines {reason}")
 
     if wall_colliders is not None:
         passages = unary_union([p.buffer(0.6) for p in passage_outlines if p.is_valid]) if passage_outlines else None
@@ -568,7 +594,7 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
                 n_cut += 1
             for part in getattr(g, "geoms", [g]):
                 if part.geom_type == "Polygon" and not part.is_empty and part.area >= 0.5:
-                    wall_colliders.append(Polygon(part.exterior))
+                    wall_colliders.append(part)
         print(f"[av_sosf] wall colliders: {len(wall_colliders)} outlines ({n_thick} broad terraces left walkable, {n_cut} cut open for stairs/footbridges)")
 
     header = [
@@ -592,7 +618,7 @@ def build_av_structures(sample_h, wall_colliders=None, road_bridges=None, rail_b
     print(
         f"[av_sosf] baked {cnt_wall} retaining walls, {cnt_stair} 3D staircases, {cnt_pier} lake piers "
         f"({len(pier_posts)//3} mooring posts), {cnt_bridge} footbridges "
-        f"({cnt_bridge_dup} left to the surveyed road/foot/rail bridge decks) -> {total_tris:,} tris ({os.path.getsize(out_bin)/1024:.1f} KB)"
+        f"({cnt_bridge_dup} outlines not drawn) -> {total_tris:,} tris ({os.path.getsize(out_bin)/1024:.1f} KB)"
     )
     return out_bin
 
@@ -619,5 +645,7 @@ if __name__ == "__main__":
             + rel[z0 + 1, x0 + 1] * dx * dz
         )
 
-    build_av_structures(sample_h, road_bridges=mf.get("roadBridges"),
-                        rail_bridges=[t["pts"] for t in mf.get("railTracks", []) if t.get("bridge")])
+    from build_v4_zug import make_mesh_sampler
+    build_av_structures(sample_h, road_bridges=mf.get("roadBridges"), rail_tracks=mf.get("railTracks"),
+                        rivers=mf.get("rivers"), river_widths=mf.get("riverWidths"),
+                        mesh_h=make_mesh_sampler(sample_h, mf.get("tunnelPortals")))

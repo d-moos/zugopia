@@ -10,6 +10,7 @@ import { buildWorldPropsV3 } from "./v3/worldProps";
 import { installWorldLayers, updateWorldLayers } from "./v3/layers";
 import { LivingGroundCover } from "./v3/foliage";
 import { buildHeroZone } from "./v3/heroZone";
+import { releaseSurveyed } from "./v3/surveyed";
 import { ChibiExplorerV3 } from "./v3/player";
 import { installGameInputGuard, toggleFullscreen } from "./v3/inputGuard";
 import { createDioramaEnvironment, DioramaComposer, QualityPreset } from "./postfx/dioramaComposer";
@@ -31,6 +32,7 @@ import { GameAudio } from "./audio";
 import { BUDGET, IS_TOUCH } from "./device";
 import { installTouchInput } from "./v3/touchInput";
 import { releaseAfterUpload } from "./v3/releaseGeometry";
+import { CLOSE_NEAR, updateDepthRange } from "./v3/depthRange";
 import { AdaptiveResolution } from "./postfx/adaptiveResolution";
 
 declare global {
@@ -103,7 +105,7 @@ async function init() {
   // A phone held upright would only see a narrow strip: open the view angle with the shape of the screen
   const fovFor = (aspect: number) => (IS_TOUCH && aspect < 1 ? 30 + (1 - aspect) * 26 : 30);
   const startAspect = window.innerWidth / window.innerHeight;
-  const camera = new THREE.PerspectiveCamera(fovFor(startAspect), startAspect, 1.5, 14000);
+  const camera = new THREE.PerspectiveCamera(fovFor(startAspect), startAspect, CLOSE_NEAR, 14000);
 
   // Lighting tuned to pair with N8AO + Sky IBL
   const hemiLight = new THREE.HemisphereLight("#e2f6ff", "#9cd173", 0.95);
@@ -155,6 +157,7 @@ async function init() {
   // 5. Hero Zug Waterfront
   const heroZone = buildHeroZone(sampler, manifest);
   scene.add(heroZone.group);
+  releaseSurveyed(); // streams, docks and quay are built
 
   // 6. Living Wind-Swaying 3D Grass Tufts & Wildflower Ring
   const groundCover = new LivingGroundCover(sampler, chunkManager, uWindTime);
@@ -655,6 +658,7 @@ async function init() {
     camLift += (lift - camLift) * Math.min(1, dt * (lift > camLift ? 8 : 2.5));
     camera.position.set(camLookAt.x + camDx, camLookAt.y + vert + camLift, camLookAt.z + camDz);
     camera.lookAt(camLookAt);
+    updateDepthRange(camera, viewDistance, sampler, chunkManager.skyline);
     pinMarker.update(camera);
 
     // Keep the character visible: buildings between it and the camera fade to a ghost,

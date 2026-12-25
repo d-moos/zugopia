@@ -72,9 +72,12 @@ export class PathIndex {
   }
 }
 
-export function distToPath(x: number, z: number, line: readonly Point[]): { d: number; y: number } {
+/** Nearest point of a line in plan: its distance, height and position. */
+export function distToPath(x: number, z: number, line: readonly Point[]): { d: number; y: number; x: number; z: number } {
   let best = Infinity;
   let y = 0;
+  let px = x;
+  let pz = z;
   for (let i = 0; i < line.length - 1; i++) {
     const [ax, ay, az] = line[i];
     const dx = line[i + 1][0] - ax;
@@ -84,9 +87,11 @@ export function distToPath(x: number, z: number, line: readonly Point[]): { d: n
     if (d < best) {
       best = d;
       y = ay + (line[i + 1][1] - ay) * t;
+      px = ax + dx * t;
+      pz = az + dz * t;
     }
   }
-  return { d: best, y };
+  return { d: best, y, x: px, z: pz };
 }
 
 /** Triangle soup with vertex colours; flat normals come from the winding (materials are double sided). */
@@ -238,6 +243,30 @@ export function buildRoadBridges({ sampler, manifest }: BridgeContext): THREE.Gr
         return hit.d < bridgeHalfWidth(o) - 0.2 && Math.abs(hit.y - y) < 1.2;
       });
 
+    // Two lanes of one bridge come as two axes less than a deck width apart. Both decks then end on the
+    // line between them, at the mean height and without kerb, slab side or parapet: one carriageway.
+    const seamAt = (s: Station, side: number): { off: number; y: number } | null => {
+      let seam: { off: number; y: number } | null = null;
+      const nl = Math.hypot(s.nx, s.nz) || 1;
+      for (const oi of isFoot ? [] : deckIndex.near(s.x, s.z, hw + widestDeck)) {
+        const o = all[oi];
+        if (oi === index || o.kind !== br.kind) continue;
+        const hit = distToPath(s.x, s.z, o.pts);
+        const across = ((hit.x - s.x) * s.nx + (hit.z - s.z) * s.nz) * (side / nl);
+        const share = hw / (hw + bridgeHalfWidth(o));
+        if (across < 0.1 || across * share >= hw || hit.d > across + 0.3 || Math.abs(hit.y - s.y) > 1.2) continue;
+        if (!seam || across * share < seam.off) seam = { off: across * share, y: s.y + (hit.y - s.y) * share };
+      }
+      return seam;
+    };
+    const seams = new Map(st.map((s) => [s, { [-1]: seamAt(s, -1), [1]: seamAt(s, 1) } as Record<number, ReturnType<typeof seamAt>>]));
+    const seamed = (side: number, ...at: Station[]) => at.some((s) => seams.get(s)![side]);
+    /** Edge of a layer lying `h` above the deck: `off` m out, or on the seam. */
+    const rim = (s: Station, side: number, off: number, h: number): Point => {
+      const seam = seams.get(s)![side];
+      return seam ? at(s, side * seam.off, seam.y + h) : at(s, side * off, s.y + h);
+    };
+
     for (let i = 0; i < st.length - 1; i++) {
       const a = st[i];
       const b = st[i + 1];
@@ -245,19 +274,22 @@ export function buildRoadBridges({ sampler, manifest }: BridgeContext): THREE.Gr
         strip(soup, a, b, -hw, 0.03, hw, 0.03, PLANK[(i * 7 + index) % PLANK.length]);
       } else {
         const lane = hw - 0.55;
-        strip(soup, a, b, -lane, 0.03, lane, 0.03, ASPHALT);
-        for (const side of [-1, 1]) bar(soup, a, b, side * (lane + 0.27), 0.27, 0.0, 0.11, KERB);
+        const edge = [-1, 1].map((side) => (seamed(side, a, b) ? hw : lane));
+        soup.quad(rim(a, -1, edge[0], 0.03), rim(a, 1, edge[1], 0.03), rim(b, 1, edge[1], 0.03), rim(b, -1, edge[0], 0.03), ASPHALT);
+        for (const side of [-1, 1]) if (!seamed(side, a, b)) bar(soup, a, b, side * (lane + 0.27), 0.27, 0.0, 0.11, KERB);
         if ((br.w ?? 6) >= 5 && a.dist % 4 < 2) strip(soup, a, b, -0.09, 0.045, 0.09, 0.045, LINE);
       }
       // Slab: two faces, underside, and a light cornice lip
       const body = isFoot ? TIMBER : STONE;
       for (const side of [-1, 1]) {
+        if (seamed(side, a, b)) continue;
         strip(soup, a, b, side * hw, -slab, side * hw, 0.03, body);
         bar(soup, a, b, side * (hw + 0.06), 0.09, -0.12, 0.05, isFoot ? RAIL_WOOD : COPING);
       }
-      strip(soup, a, b, -hw, -slab, hw, -slab, isFoot ? RAIL_WOOD : STONE_DARK);
+      soup.quad(rim(a, -1, hw, -slab), rim(a, 1, hw, -slab), rim(b, 1, hw, -slab), rim(b, -1, hw, -slab), isFoot ? RAIL_WOOD : STONE_DARK);
 
       for (const side of [-1, 1]) {
+        if (seamed(side, a, b)) continue;
         if (onOtherDeck(at(a, side * (hw - 0.1), a.y), a.y) || onOtherDeck(at(b, side * (hw - 0.1), b.y), b.y)) continue;
         if (isFoot) {
           bar(soup, a, b, side * (hw - 0.08), 0.07, 0.92, 1.04, RAIL_WOOD);
@@ -280,7 +312,7 @@ export function buildRoadBridges({ sampler, manifest }: BridgeContext): THREE.Gr
       const nl = Math.hypot(s.nx, s.nz) || 1;
       for (const side of [-1, 1]) {
         const [px, , pz] = at(s, side * (hw - 0.07), s.y);
-        if (onOtherDeck([px, s.y, pz], s.y)) continue;
+        if (seamed(side, s) || onOtherDeck([px, s.y, pz], s.y)) continue;
         if (isFoot) {
           soup.box(px, pz, s.nx / nl, s.nz / nl, 0.09, 0.09, s.y - 0.1, s.y + 1.16, RAIL_WOOD);
         } else {
@@ -367,18 +399,54 @@ function xz(p: Point): [number, number] {
 const STEEL = c("#5f7f96");
 const STEEL_LIGHT = c("#86a6bb");
 
+/** Half width (m) of a track's ballast bed. */
+export function railBedHalfWidth(t: RailTrack): number {
+  return t.kind === "funicular" ? 1.85 : 2.35;
+}
+
+/** Height of a track's ballast over the rail level in the manifest (m). */
+export const RAIL_BED_LIFT = 0.38;
+
+/** Top of the drawn ballast beds at (x, z), or -Infinity beside them. Same rule as in transit.ts: never under the drawn ground. */
+export function railBedTop(manifest: WorldManifest, index: PathIndex, sampler: GlobalTerrainSampler, x: number, z: number): number {
+  let top = -Infinity;
+  for (const i of index.near(x, z, 2.5)) {
+    const t = manifest.railTracks[i];
+    const half = railBedHalfWidth(t);
+    const hit = distToPath(x, z, t.pts);
+    if (hit.d > half + 0.1) continue;
+    let y = Math.max(hit.y, sampler.sample(hit.x, hit.z));
+    const sx = hit.d > 0.05 ? ((x - hit.x) / hit.d) * half : 0;
+    const sz = hit.d > 0.05 ? ((z - hit.z) / hit.d) * half : 0;
+    for (const k of [-1, 0, 1]) y = Math.max(y, sampler.sampleRenderedMesh(hit.x + sx * k, hit.z + sz * k, manifest.meta.chunkSize));
+    top = Math.max(top, y + RAIL_BED_LIFT);
+  }
+  return top;
+}
+
 /** Plate girders (web, flanges, stiffeners) along the edges of rail bridge pieces. */
 export class RailGirders {
   private soup = new Soup();
   private since = 0;
 
-  constructor(private manifest: WorldManifest) {}
+  private index: PathIndex;
 
-  /** Does another bridge track run beside this spot on the side (sx, sz), at deck level? */
-  private hasNeighbour(own: RailTrack, x: number, y: number, z: number, sx: number, sz: number): boolean {
-    return this.manifest.railTracks.some((t) => {
-      if (t === own || !t.bridge) return false;
-      return t.pts.some(([ax, ay, az], i) => {
+  constructor(private manifest: WorldManifest) {
+    this.index = new PathIndex(manifest.railTracks.map((t) => t.pts));
+  }
+
+  /**
+   * No girder on the side (sx, sz) of this spot: another bridge track runs beside it at deck level, or the
+   * girder would stand in the bed of a track that is already back on the ground.
+   */
+  private hasNeighbour(own: RailTrack, x: number, y: number, z: number, sx: number, sz: number, halfW: number): boolean {
+    const o = halfW + 0.14;
+    return this.index.near(x, z, 10).some((ti) => {
+      const t = this.manifest.railTracks[ti];
+      if (t === own) return false;
+      const bed = railBedHalfWidth(t);
+      const reach = t.bridge ? 10 : o + bed + 0.2;
+      const beside = t.pts.some(([ax, ay, az], i) => {
         const next = t.pts[i + 1];
         if (!next) return false;
         // Where that segment crosses the line through the spot along (sx, sz)
@@ -389,8 +457,11 @@ export class RailGirders {
         const u = (sz * (ax - x) - sx * (az - z)) / cross;
         if (u < -0.02 || u > 1.02) return false;
         const off = (dz * (ax - x) - dx * (az - z)) / cross;
-        return off > 0.3 && off < 10 && Math.abs(ay + (next[1] - ay) * u - y) < 2;
+        return off > 0.14 && off < reach && Math.abs(ay + (next[1] - ay) * u - y) < 2;
       });
+      if (beside) return true;
+      const hit = distToPath(x + sx * o, z + sz * o, t.pts);
+      return hit.d < bed && Math.abs(hit.y - y) < 1.2;
     });
   }
 
@@ -415,8 +486,8 @@ export class RailGirders {
     const rib = this.since >= 2.6;
     if (rib) this.since = 0;
     for (const side of [-1, 1]) {
-      // No wall between parallel bridge tracks, only on the outside of the viaduct.
-      if (this.hasNeighbour(own, (x0 + x1) / 2, (y0 + y1) / 2 - 0.38, (z0 + z1) / 2, nx * side, nz * side)) continue;
+      // No wall between parallel tracks, only on the outside of the viaduct.
+      if (this.hasNeighbour(own, (x0 + x1) / 2, (y0 + y1) / 2 - 0.38, (z0 + z1) / 2, nx * side, nz * side, halfW)) continue;
       const o = side * (halfW + 0.14);
       bar(this.soup, a, b, o, 0.1, -0.85, 0.34, STEEL);
       bar(this.soup, a, b, o, 0.2, 0.34, 0.48, STEEL_LIGHT);

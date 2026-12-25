@@ -6,6 +6,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { bridgeHalfWidth, distToPath, PathIndex } from "./bridges";
 import { splitMeshByCell } from "./cellSplit";
+import { StreamJoins, type OtherWater, type Run, type Sample } from "./streamJoins";
+import { SurveyedWalls, whenSurveyed } from "./surveyed";
 import { GlobalTerrainSampler, WorldManifest } from "./types";
 
 /** The lake's uniform objects, shared so night colours and time drive the streams too. */
@@ -19,25 +21,17 @@ export interface WaterPalette {
 
 /** Surveyed 1.6 m brooks read as a pipe at toy scale, so nothing is drawn narrower than this (m). */
 const MIN_WIDTH = 2.4;
+/** ... except between surveyed walls, where the water stays inside them, down to this width. */
+const MIN_CHANNEL = 1.2;
 const STEP = 1.5;
 const BANK = 0.75;
 const WATER_COLS = 5;
 const CELL = 250;
 const DETAIL_RANGE = 280;
-
-interface Sample {
-  x: number;
-  z: number;
-  /** Surveyed water line, then the drawn water height. */
-  y: number;
-  /** Unit normal in XZ and the mitre stretch along it. */
-  nx: number;
-  nz: number;
-  miter: number;
-  dist: number;
-  hw: number;
-  fade: number;
-}
+/** Width (m) over which a side stream's water fades into the wider one, and the stretch over which it takes its level. */
+const SEAM = 0.35;
+const LEVEL_OUT = 8;
+const NO_WATER: OtherWater[] = [];
 
 type Point = [number, number, number];
 
@@ -87,7 +81,8 @@ function buildRun(
   width: number,
   openStart: boolean,
   openEnd: boolean,
-  ground: (x: number, z: number) => number
+  ground: (x: number, z: number) => number,
+  walls: SurveyedWalls
 ): Sample[] {
   const pts = smoothRun(line);
   const total: number[] = [0];
@@ -123,28 +118,53 @@ function buildRun(
     if (openStart) taper = Math.min(taper, d / 7);
     if (openEnd) taper = Math.min(taper, (len - d) / 7);
     const wobble = 1 + 0.11 * Math.sin(d * 0.37 + x * 0.1) + 0.07 * Math.sin(d * 0.93 + z * 0.1);
+    const hw = baseHw * wobble * (0.35 + 0.65 * taper);
+    const wall = (side: number) => walls.hits(x, z, -tz * side, tx * side, hw + BANK)[0]?.[0] ?? Infinity;
     return {
       x,
       z,
       y: y + 0.2,
+      need: 0,
       nx: -tz,
       nz: tx,
       miter: Math.min(1.4, 1 / Math.max(0.2, tx * ix + tz * iz)),
       dist: d,
-      hw: baseHw * wobble * (0.35 + 0.65 * taper),
+      hl: hw,
+      hr: hw,
+      wl: wall(-1),
+      wr: wall(1),
       fade: Math.min(1, taper * 1.8),
+      alone: false,
     };
   });
+  // Between surveyed walls the water ends at the wall, and it narrows towards that place over a few metres
+  for (const [half, free] of [["hl", "wl"], ["hr", "wr"]] as const) {
+    let room = Infinity;
+    const limit = (i: number, k: number) => {
+      room = Math.min(run[i][free], room + 0.4 * Math.abs(run[i].dist - run[Math.max(0, Math.min(run.length - 1, k))].dist));
+      run[i][half] = Math.min(run[i][half], room);
+    };
+    for (let i = 0; i < run.length; i++) limit(i, i - 1);
+    room = Infinity;
+    for (let i = run.length - 1; i >= 0; i--) limit(i, i + 1);
+  }
+  for (const s of run) {
+    const lacking = Math.min(MIN_CHANNEL, 2 * baseHw * (s.fade < 1 ? 0.35 : 1)) - s.hl - s.hr;
+    if (lacking <= 0) continue;
+    s.hl += lacking * 0.5;
+    s.hr += lacking * 0.5;
+  }
 
   // Flat across, never under the drawn terrain mesh, and smoothed along so it does not ripple with it.
-  const need = run.map((s) => {
+  for (const s of run) {
     let h = -Infinity;
     for (const u of [-1, -0.5, 0, 0.5, 1]) {
-      h = Math.max(h, ground(s.x + s.nx * u * s.hw, s.z + s.nz * u * s.hw));
+      const off = u * (u < 0 ? s.hl : s.hr);
+      h = Math.max(h, ground(s.x + s.nx * off, s.z + s.nz * off));
     }
-    return h + 0.07;
-  });
-  const raw = run.map((s, i) => Math.max(s.y, need[i]));
+    s.need = h + 0.07;
+  }
+  const raw = run.map((s) => Math.max(s.y, s.need));
   for (let i = 0; i < run.length; i++) {
     let sum = 0;
     let n = 0;
@@ -152,7 +172,7 @@ function buildRun(
       sum += raw[k];
       n++;
     }
-    run[i].y = Math.max(sum / n, need[i]);
+    run[i].y = Math.max(sum / n, run[i].need);
   }
   return run;
 }
@@ -227,7 +247,7 @@ function createWaterMaterial(palette: WaterPalette): THREE.ShaderMaterial {
         float foam = 1.0 - smoothstep(0.1, 0.34, edge);
         col = mix(col, white, foam * 0.85);
 
-        float alpha = mix(0.9, 0.97, deep) * (1.0 - smoothstep(0.94, 1.0, side)) * vFade;
+        float alpha = mix(0.9, 0.97, deep) * (1.0 - smoothstep(0.94, 1.0, side)) * clamp(vFade, 0.0, 1.0);
         gl_FragColor = vec4(col, alpha);
         // Does the output conversion when drawn straight to the screen; nothing when the post passes do it
         #include <tonemapping_fragment>
@@ -254,9 +274,10 @@ function mesh(
   return new THREE.Mesh(geo, mat);
 }
 
-/** Joins two rows of `cols` vertices starting at `a` and `b` into quads facing up. */
-function stitch(idx: number[], a: number, b: number, cols: number): void {
+/** Joins two rows of `cols` vertices starting at `a` and `b` into quads facing up, but those with no corner shown. */
+function stitch(idx: number[], a: number, b: number, cols: number, shown: (v: number) => boolean = () => true): void {
   for (let k = 0; k < cols - 1; k++) {
+    if (![a + k, a + k + 1, b + k, b + k + 1].some(shown)) continue;
     idx.push(a + k, a + k + 1, b + k, a + k + 1, b + k + 1, b + k);
   }
 }
@@ -312,9 +333,15 @@ function addScatter(
   }
 }
 
+/** The group is filled once the surveyed walls are known: the water has to stay between them. */
 export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSampler, palette: WaterPalette): THREE.Group {
   const group = new THREE.Group();
   group.name = "streams";
+  whenSurveyed((walls) => fillStreams(group, manifest, sampler, palette, walls));
+  return group;
+}
+
+function fillStreams(group: THREE.Group, manifest: WorldManifest, sampler: GlobalTerrainSampler, palette: WaterPalette, walls: SurveyedWalls): void {
   const cs = manifest.meta.chunkSize;
   const ground = (x: number, z: number) => sampler.sampleRenderedMesh(x, z, cs);
   const inLake = (p: Point) => sampler.isLakeAt(p[0], p[2]);
@@ -339,6 +366,7 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
   const deckIndex = new PathIndex(decks.map((b) => b.pts));
   const widestDeck = Math.max(3.4, ...decks.map(bridgeHalfWidth));
 
+  const runs: Run[] = [];
   manifest.rivers.forEach((source, li) => {
     if (source.length < 2) return;
     let line = source as Point[];
@@ -352,39 +380,54 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
     const joins = (p: Point) =>
       inLake(p) ||
       riverIndex.near(p[0], p[2], 2.5).some((oi) => oi !== li && distToLine(p[0], p[2], manifest.rivers[oi] as Point[]) < 2.5);
-    const run = buildRun(
-      line,
-      manifest.riverWidths?.[li] ?? 11,
-      !joins(line[0]),
-      !joins(line[line.length - 1]),
-      ground
-    );
+    const width = manifest.riverWidths?.[li] ?? 11;
+    runs.push({ li, width, samples: buildRun(line, width, !joins(line[0]), !joins(line[line.length - 1]), ground, walls) });
+  });
+  const meet = new StreamJoins(runs);
+  meet.level(LEVEL_OUT);
 
-    run.forEach((s, i) => {
-      const reach = s.hw * s.miter;
+  runs.forEach(({ li, samples }, ri) => {
+    samples.forEach((s, i) => {
+      const others = (x: number, z: number) => (s.alone ? NO_WATER : meet.others(ri, x, z, s.y));
       const base = waterPos.length / 3;
       for (let k = 0; k < WATER_COLS; k++) {
-        const u = (k / (WATER_COLS - 1)) * 2 - 1;
-        waterPos.push(s.x + s.nx * u * reach, s.y, s.z + s.nz * u * reach);
+        let u = (k / (WATER_COLS - 1)) * 2 - 1;
+        const half = u < 0 ? s.hl : s.hr;
+        const x = s.x + s.nx * u * half * s.miter;
+        const z = s.z + s.nz * u * half * s.miter;
+        // The water of a side stream ends at the edge of the stream it runs into (aFade falls through 1..0
+        // there; it is left unclamped so that it does so within SEAM and not over a whole quad), and the
+        // wider stream has no foam lip across that mouth.
+        let fade = s.fade;
+        for (const o of others(x, z)) {
+          if (meet.yields(ri, o.run)) fade = Math.min(fade === 1 ? Infinity : fade, 1 + o.edge / SEAM);
+          else if (Math.abs(u) === 1 && o.edge < -0.1) u *= Math.max(0.3, 1 - 0.6 / half);
+        }
+        waterPos.push(x, s.y, z);
         waterUv.push(u, s.dist);
-        waterFade.push(s.fade);
-        waterHalf.push(s.hw);
+        waterFade.push(fade);
+        waterHalf.push(half);
       }
-      if (i > 0) stitch(waterIdx, base - WATER_COLS, base, WATER_COLS);
+      if (i > 0) stitch(waterIdx, base - WATER_COLS, base, WATER_COLS, (v) => waterFade[v] > 0);
 
       // Bank lip on each side: wet sand under the water edge -> earth crest -> grass down to the ground.
       for (const side of [-1, 1]) {
         const at = (off: number): [number, number] => [s.x + s.nx * side * off, s.z + s.nz * side * off];
-        const outer = (s.hw + BANK * s.fade) * s.miter;
-        const [ix, iz] = at((s.hw - 0.3) * s.miter);
-        const [mx, mz] = at((s.hw + 0.12) * s.miter);
-        const [ox, oz] = at(outer);
+        const hw = side < 0 ? s.hl : s.hr;
+        // A surveyed wall is the bank: the lip ends at its face, without a crest if the water reaches it
+        const free = side < 0 ? s.wl : s.wr;
+        const walled = free < hw + 0.12;
+        const [ix, iz] = at((hw - 0.3) * s.miter);
+        const [mx, mz] = at(Math.min(free, (hw + 0.12) * s.miter));
+        const [ox, oz] = at(Math.min(free, (hw + BANK * s.fade) * s.miter));
         const oy = Math.max(s.y - 1.2, Math.min(s.y + 0.2, ground(ox, oz) + 0.02));
         const rows: [number, number, number, THREE.Color][] = [
           [ix, s.y - 0.08, iz, sand],
-          [mx, s.y + 0.09 * s.fade, mz, earth],
-          [ox, oy, oz, grass],
+          [mx, walled ? s.y - 0.05 : s.y + 0.09 * s.fade, mz, earth],
+          [ox, walled ? s.y - 0.05 : oy, oz, grass],
         ];
+        // In the water of another stream the bank dips under it, so that nothing crosses the water
+        for (const r of rows) for (const o of others(r[0], r[2])) if (o.edge < 0.35) r[1] = Math.min(r[1], o.y - 0.22);
         // Keep the winding facing up on both sides of the stream.
         if (side < 0) rows.reverse();
         const bankBase = bankPos.length / 3;
@@ -396,13 +439,13 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
         if (i > 0) stitch(bankIdx, bankBase - 6, bankBase, 3);
 
         const seed = li * 1000 + i + (side > 0 ? 0.5 : 0);
-        const [bx, bz] = at(s.hw + 0.4);
+        const [bx, bz] = at(hw + 0.4);
         const underDeck = deckIndex
           .near(bx, bz, widestDeck + 0.6)
           .some((bi) => distToPath(bx, bz, decks[bi].pts).d < bridgeHalfWidth(decks[bi]) + 0.6);
-        if (s.fade < 0.9 || underDeck) continue;
+        if (s.fade < 0.9 || underDeck || free < hw + BANK || others(bx, bz).some((o) => o.edge < 0.5)) continue;
         if (hash(seed, 1) < 0.55) {
-          const [px, pz] = at(s.hw + 0.05 + hash(seed, 2) * 0.4);
+          const [px, pz] = at(hw + 0.05 + hash(seed, 2) * 0.4);
           pebbles.push({
             x: px,
             y: s.y + 0.04,
@@ -413,7 +456,7 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
           });
         }
         if (hash(seed, 6) < 0.3) {
-          const [px, pz] = at(s.hw + 0.45 + hash(seed, 7) * 0.45);
+          const [px, pz] = at(hw + 0.45 + hash(seed, 7) * 0.45);
           tufts.push({
             x: px,
             y: Math.max(ground(px, pz), s.y - 0.5),
@@ -427,7 +470,7 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
     });
   });
 
-  if (waterPos.length === 0) return group;
+  if (waterPos.length === 0) return;
 
   const bank = mesh(
     bankPos,
@@ -462,6 +505,4 @@ export function buildStreams(manifest: WorldManifest, sampler: GlobalTerrainSamp
   };
   const tuftGeo = mergeGeometries([blade(0.05, 0, 0.75), blade(0.4, 1.9, 0.55), blade(0.35, 4.1, 0.6)])!;
   addScatter(group, "river-tufts", tufts, tuftGeo, ["#6fb83f", "#8fce4e", "#5aa844"]);
-
-  return group;
 }

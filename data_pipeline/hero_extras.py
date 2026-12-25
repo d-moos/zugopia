@@ -24,6 +24,14 @@ COMPASS = {"n": (0, -1), "ne": (0.7071, -0.7071), "e": (1, 0), "se": (0.7071, 0.
 
 # Roof overhangs end this far (m) in front of a wall
 EAVES = 1.7
+# Stone frame round a hero window (heroFacades.ts): the shutters start beside it
+SURROUND = 0.2
+# Shutters narrower than this are left out / the least width a row of windows keeps free for them
+MIN_SHUTTER, SHUTTER = 0.22, 0.27
+# Coloured zones lower than this are string courses
+COURSE = 0.8
+# Corner stones reach this far along both walls
+QUOIN = 0.92
 
 
 def polys(g, min_area=0.0):
@@ -43,6 +51,7 @@ class Facade:
         self.x0, self.z0, self.dx, self.dz, self.nx, self.nz = x0, z0, dx, dz, nx, nz
         self.poly = poly        # surveyed wall outline in (u, y)
         self.seen = poly        # the part of it that is visible
+        self.free = None        # the part where windows may go (openings.free_part), None = wherever it is visible
         self.yaw = math.atan2(nx, nz)
 
     def at(self, u, out=0.0):
@@ -75,6 +84,10 @@ class HeroShape:
         gnd = sorted(sample_h(*ring.interpolate(k / 48, normalized=True).coords[0]) for k in range(48))
         self.datum = gnd[16]    # ground level the storeys are counted from (lower third of the ground around it)
         self.blocked = []       # places taken by signs, clocks ...: (x, z, y, half width, half height)
+        self.holes = []         # what interrupts a string course: door, windows with frame and shutters, signs, dials ...
+        self.cornered = False   # has corner stones
+        self.courses = []       # heights (from, to) of the string courses
+        self.panes = []         # hero windows as (x, z, y, yaw, half width, half height), frame included
         self.facades = self._facades(wall_rings)
 
     @staticmethod
@@ -228,11 +241,44 @@ class HeroShape:
         # gables that come down to the ground (the front of the house) before those of dormers and rear parts
         return sorted(out, key=lambda g: (g[0].seen.bounds[1] > self.datum + 2.5, -g[2][1]))
 
-    def block(self, x, z, y, hw, hh):
-        self.blocked.append((x, z, y, hw, hh))
+    def block(self, x, z, y, hw, hh, course=False):
+        """No window here; `course`: a string course may still run through behind it."""
+        # (a hand's breadth of wall between a door or a sign and the sill of the next window)
+        self.blocked.append((x, z, y, hw if course else hw + 0.08, hh))
+        if not course:
+            self.holes.append((x, z, y, hw, hh))
+
+    def cut_out(self, f, g):
+        """A string course g on facade f, interrupted by windows, doors and signs."""
+        holes = []
+        for x, z, y, hw, hh in self.holes:
+            if abs((x - f.x0) * f.nx + (z - f.z0) * f.nz) < 0.5:
+                u = (x - f.x0) * f.dx + (z - f.z0) * f.dz
+                holes.append(box(u - hw, y - hh, u + hw, y + hh))
+        return g.difference(unary_union(holes)) if holes else g
 
     def free(self, x, z, y, hw, hh):
         return not any(math.hypot(x - bx, z - bz) < hw + bw and abs(y - by) < hh + bh for bx, bz, by, bw, bh in self.blocked)
+
+
+def hang_dial(shape, x, z, y, yaw, r):
+    """(x, z, yaw) of a tower dial right in front of the outermost wall under it. The sides of tower_sides() come from the
+    roof: where the walls turn out to face another way, the dial goes to the middle of the nearest wall of the tower."""
+    nx, nz = math.sin(yaw), math.cos(yaw)
+    out, turned = None, []
+    for f in shape.facades:
+        u = (x - f.x0) * f.dx + (z - f.z0) * f.dz
+        d = (f.x0 - x) * nx + (f.z0 - z) * nz
+        a, _, b, _ = f.poly.bounds
+        m = 0.5 * (a + b)
+        if f.nx * nx + f.nz * nz > 0.9 and abs(d) < 2.5 and f.poly.intersects(box(u - r, y - r, u + r, y + r)):
+            out = d if out is None else max(out, d)
+        elif f.nx * nx + f.nz * nz > 0.65 and math.dist(f.at(m), (x, z)) < 4.0 and f.poly.contains(box(m - r, y - r, m + r, y + r)):
+            turned.append((math.dist(f.at(m), (x, z)), *f.at(m, 0.18), f.yaw))
+    if out is None and turned:
+        # (four walls for four dials: each takes the next one round the same way)
+        return max(turned, key=lambda t: math.sin(t[3] - yaw))[1:]
+    return (x + nx * (out + 0.18), z + nz * (out + 0.18), yaw) if out is not None else (x, z, yaw)
 
 
 def tower_sides(rings, apex, sample_h, side=(2.5, 14.0)):
@@ -286,39 +332,177 @@ def windows(shape, spec):
         facades = list(dict.fromkeys(pick))
     out = []
     strip = spec.get("style") == "strip"
+    if spec.get("shutters"):
+        gap = max(gap, w + 2 * SURROUND + 0.6)     # a pair of narrow shutters has room between two windows
     for f in facades:
-        room = part_of(shape, f, f.seen, spec).buffer(-0.12 if strip else -0.22, join_style=2)
+        room = part_of(shape, f, f.seen if f.free is None else f.free, spec).buffer(-0.12 if strip else -0.22, join_style=2)
+        room = room.intersection(box(-1e4, lo, 1e4, hi + 1e-6))
         if room.is_empty:
             continue
         u0, _, u1, y1 = room.bounds
-        n = max(1, int((u1 - u0 - w) / gap + 1e-6) + 1)
-        if strip:   # panes side by side over the full width
-            n = max(1, round((u1 - u0) / w))
-            gap_f = (u1 - u0) / n
-            us = [u0 + (k + 0.5) * gap_f for k in range(n)]
-            pw = gap_f - 0.12
-        else:
-            pw = w
-            us = [0.5 * (u0 + u1) + (k - (n - 1) / 2) * gap for k in range(n)]
+        us = columns(u0, u1, w, gap, spec.get("shutters"), shape.cornered)
+        start = len(shape.panes)
+        rows = []
         for row in range(int(spec.get("rows", 60))):
             y0 = (room.bounds[1] if spec.get("own") else shape.datum) + sill + row * storey
-            if y0 + h > min(y1, hi) + 1e-6:
+            # How far the row may move: it keeps clear of the next one. Rows that heroes.json counts may also become lower.
+            reach = 1.2 if spec.get("rows") == 1 else max(0.0, min(1.2 if "rows" in spec else 0.45, storey - h - 0.9))
+            low = h if strip else min(0.6 * h if "rows" in spec else h, h - reach)
+            if y0 + low > y1 + 1e-6:
                 break
             if y0 < lo:
                 continue
-            hs = h * (0.75 if spec.get("style") in ("lancet", "arched") else 1.0)     # arches may reach into a slope
-            run = []
-            for u in us + [None]:
-                ok = u is not None and room.contains(box(u - pw / 2 + 0.01, y0 + 0.01, u + pw / 2 - 0.01, y0 + hs)) \
-                    and shape.free(*f.at(u), y0 + h / 2, pw / 2, h / 2)
-                if ok:
-                    run.append(u)
-                if run and (not strip or not ok):   # a strip is stored as one long pane per unbroken run
-                    x, z = f.at(0.5 * (run[0] + run[-1]))
-                    out.append(r2(x, y0 + h / 2, z) + [round(f.yaw, 4)] + r2(run[-1] - run[0] + pw, h))
-                    run = []
+            if strip:
+                panes = strip_panes(shape, f, room, y0, h, w)
+            else:
+                # a row may move as long as it keeps clear of the next one
+                panes = single_panes(shape, f, room, us, y0, w, h, spec, reach, start)
+                cut = taken(shape, f, y0, h)
+                if not cut.is_empty:
+                    # beside a door, a sign or a painting the row starts afresh
+                    own = [u for a, b in free_spans(room.difference(cut), u0, u1, y0 + 0.01, y0 + 0.6 * h, 0) if b - a >= w
+                           for u in columns(a, b, w, gap, spec.get("shutters"))]
+                    other = single_panes(shape, f, room, own, y0, w, h, spec, reach, start)
+                    panes = other if len(other) > len(panes) else panes
+            # A row has shutters on all its windows, as wide as the tightest place allows, or on none
+            rows.append((panes, min((shutter_width(f, u, y, pw, ph, [p[0] for p in panes if p[0] != u], shape) for u, y, pw, ph in panes), default=0) if spec.get("shutters") else 0))
+        wide = min((side for _, side in rows if side), default=0)      # ... and all rows of a wall have the same
+        for panes, shutter in rows:
+            for u, y, pw, ph in panes:
+                x, z = f.at(u)
+                rec = r2(x, y + ph / 2, z) + [round(f.yaw, 4)] + r2(pw, ph)
+                if spec.get("shutters"):
+                    rec.append(wide if shutter else 0)
+                out.append(rec)
+                side = 0.06 if strip else min(SURROUND, 0.17 * pw) + 0.06
+                shape.panes.append((x, z, y + ph / 2, f.yaw, pw / 2 + side, ph / 2 + side))
+                shape.holes.append((x, z, y + ph / 2 - 0.02, pw / 2 + side + (rec[6] if len(rec) > 6 else 0), ph / 2 + 0.24))
     return {"style": spec.get("style", "rect"), "pts": out, **({"pane": w} if strip else {}),
             **{k: spec[k] for k in ("frame", "band", "glass", "shutters") if k in spec}} if out else None
+
+
+def columns(a, b, w, gap, shutters, cornered=False):
+    """Middles of a row of windows between a and b, which is wall without the 22 cm that every window keeps."""
+    n, room = max(1, int((b - a - w) / gap + 1e-6) + 1), b - a - w
+
+    def side(k):
+        """Shutter width if k windows share the wall."""
+        return min(0.5 * w, (b - a + 0.44 - k * (w + 2 * SURROUND) - 0.08 * (k - 1)) / (2 * k)) if shutters else 0.0
+
+    def rest(k):
+        """Way from the first to the last middle: the outer shutters need their place too."""
+        return room - 2 * max(0.0, SURROUND + side(k) - 0.22) if side(k) >= MIN_SHUTTER else room
+
+    while shutters and n > 1 and side(n) < SHUTTER:
+        n -= 1
+    pitch = min(gap, rest(n) / (n - 1)) if n > 1 else gap
+    if cornered and n > 1:
+        # Between corner stones: a little closer or wider, so that the row fills the wall
+        if rest(n + 1) / n >= max(0.87 * gap, w + 2 * SURROUND + (0.6 if shutters else 0.2)) and (not shutters or side(n + 1) >= 0.4 * w):
+            n, pitch = n + 1, rest(n + 1) / n
+        else:
+            pitch = min(rest(n) / (n - 1), 1.13 * gap)
+    return [0.5 * (a + b) + (k - (n - 1) / 2) * pitch for k in range(n)]
+
+
+def free_spans(room, a, b, lo, hi, along):
+    """Stretches of a box of the wall that are free over its whole height (along = 0) or its whole width (along = 1)."""
+    if hi <= lo or b <= a:
+        return []
+    cuts = sorted((g.bounds[along], g.bounds[along + 2]) for g in polys(box(a, lo, b, hi).difference(room), 1e-4))
+    out, at = [], (a, lo)[along]
+    for c, d in cuts:
+        if c > at:
+            out.append((at, c))
+        at = max(at, d)
+    end = (b, hi)[along]
+    return out + ([(at, end)] if end > at else [])
+
+
+def taken(shape, f, y0, h):
+    """The places on facade f that a door, sign ... takes from a row of windows."""
+    out = []
+    for x, z, y, hw, hh in shape.blocked:
+        if abs((x - f.x0) * f.nx + (z - f.z0) * f.nz) < 1.0 and abs(y - y0 - h / 2) < hh + h / 2:
+            u = (x - f.x0) * f.dx + (z - f.z0) * f.dz
+            out.append(box(u - hw - 0.1, y0 - 1, u + hw + 0.1, y0 + h + 1))
+    return unary_union(out)
+
+
+def strip_panes(shape, f, room, y0, h, w):
+    """Unbroken panes [u, foot, width, height] of a glazed storey: from edge to edge, on both sides of the door."""
+    u0, _, u1, _ = room.bounds
+    spans = free_spans(room.difference(taken(shape, f, y0, h)), u0, u1, y0 + 0.01, y0 + h - 0.01, 0)
+    return [(0.5 * (a + b), y0, b - a - 0.12, h) for a, b in spans if b - a > min(0.9, 0.5 * w)]
+
+
+def pane_outline(style, u, y, w, h):
+    """Outline of a window opening (foot y) as heroFacades.ts draws it."""
+    a, top = w / 2, y + h
+    if style == "arched":
+        head = [(a * math.cos(t), top - a + a * math.sin(t)) for t in (math.pi * k / 12 for k in range(13))]
+    elif style == "lancet":
+        half = [((1 - t) ** 2 * a + 2 * t * (1 - t) * 0.92 * a, (1 - t) ** 2 * (top - 1.5 * a) + 2 * t * (1 - t) * (top - 0.55 * a) + t * t * top) for t in (k / 6 for k in range(7))]
+        head = half + [(-x, v) for x, v in half[-2::-1]]
+    else:
+        head = [(a, top), (-a, top)]
+    return Polygon([(u - a, y), (u + a, y)] + [(u + x, v) for x, v in head])
+
+
+def single_panes(shape, f, room, us, y0, w, h, spec, reach, start):
+    """Windows [u, foot, width, height] of one row. Where an eave, a canopy or a neighbour's roof takes most of it, the row
+    moves by up to `reach`; what still does not fit becomes lower."""
+    def fits(u, y, ph=h):
+        x, z = f.at(u)
+        a, b = w / 2 + min(SURROUND, 0.17 * w), ph / 2 + min(SURROUND, 0.17 * w)      # (with the stone frame)
+        # (the whole opening with its arch: a tip in a gable's slope or in the roof of a porch pokes through it)
+        return (room.contains(pane_outline(spec.get("style"), u, y + 0.01, w - 0.02, ph - 0.01)) and shape.free(x, z, y + ph / 2, a, b)
+                and not any(math.hypot(x - px, z - pz) < a + pa and abs(y + ph / 2 - py) < b + pb and math.cos(yaw - f.yaw) > 0.9 for px, pz, py, yaw, pa, pb in others))
+
+    others = shape.panes[:start]        # windows of the entries before this one and of the other walls
+
+    def crossed(y):
+        return sum(y - 0.25 < b and y + h + 0.25 > a for a, b in shape.courses)
+
+    ok, line, n = [fits(u, y0) for u in us], y0, 0
+    if not all(ok):
+        n = sum(ok)
+        for k in range(1, int(max(0.0, reach) / 0.15) + 1):
+            for d in (-0.15 * k, 0.15 * k):
+                if crossed(line + d) > crossed(line):
+                    continue
+                t = [fits(u, line + d) for u in us]
+                if sum(t) > max(sum(ok), 1.3 * n):
+                    ok, y0 = t, line + d
+    out = [(u, y0, w, h) for u, o in zip(us, ok) if o]
+    low = []
+    for u, o in zip(us, ok):
+        if not o and h > 1.4:
+            spans = free_spans(room, u - w / 2 + 0.01, u + w / 2 - 0.01, y0, y0 + h, 1)
+            a, b = max(spans, key=lambda s: s[1] - s[0], default=(0, 0))
+            while b - a >= 0.45 * h and b + 0.05 <= y0 + h and room.contains(pane_outline(spec.get("style"), u, a + 0.01, w - 0.02, b - a + 0.04)):
+                b += 0.05       # (an arch reaches further up than a square window)
+            if b - a >= 0.6 * h:
+                low.append((u, a, b))
+    if low:     # all of one height
+        a, b = max(q[1] for q in low), min(q[2] for q in low)
+        if b - a >= 0.55 * h:
+            out += [(u, a, w, b - a) for u, _, _ in low if fits(u, a, b - a)]
+    return sorted(out)
+
+
+def shutter_width(f, u, y0, w, h, others, shape):
+    """Width of the two shutters of a window: half a pane, less where the next window, a corner or a sign is near, 0 without room."""
+    side = min([0.5 * w] + [0.5 * (abs(v - u) - w - 2 * SURROUND) - 0.04 for v in others])
+    for k in range(40):
+        s = side - 0.02 * k
+        if s < MIN_SHUTTER:
+            break
+        a = w / 2 + SURROUND + s
+        x, z = f.at(u)
+        if (f.free if f.free is not None else f.seen).contains(box(u - a, y0 + 0.02, u + a, y0 + h - 0.02)) and shape.free(x, z, y0 + h / 2, a, h / 2):
+            return round(s, 2)
+    return 0
 
 
 def stepped_gable(shape, spec):
@@ -339,6 +523,8 @@ def stepped_gable(shape, spec):
                 a, b = ue + (up - ue) * k / n, ue + (up - ue) * (k + 1) / n
                 foot = min(f.top(min(max(a, ul + 0.05), ur - 0.05)) or ye, ye + (yp - ye) * k / n)
                 steps.append(r2(min(a, b), max(a, b), foot - 0.5, ye + (yp - ye) * (k + 1) / n + 0.55))
+                if f.free is not None:      # the masonry stands in front of the wall below it
+                    f.free = f.free.difference(box(min(a, b) - 0.1, foot - 0.6, max(a, b) + 0.1, 1e4))
         x, z = f.at(0.0)
         out.append({"x": round(x, 2), "z": round(z, 2), "yaw": round(f.yaw, 4), "side": 1 if f.dx * f.nz - f.dz * f.nx > 0 else -1,
                     "over": round(over, 2), "steps": steps})
@@ -372,6 +558,12 @@ def quoins(shape, spec):
             # inward diagonal of the corner = the way from it along both walls
             ix, iz = -d1[0] + d2[0], -d1[1] + d2[1]
             y0 = min(shape.sample_h(*p), shape.datum) - 0.2
+            shape.cornered = True
+            shape.block(p[0], p[1], 0.5 * (y0 + min(tops)), QUOIN, 0.5 * (min(tops) - y0), True)
+            for f in shape.facades:
+                u = (p[0] - f.x0) * f.dx + (p[1] - f.z0) * f.dz
+                if f.free is not None and abs((p[0] - f.x0) * f.nx + (p[1] - f.z0) * f.nz) < 0.45:
+                    f.free = f.free.difference(box(u - QUOIN, y0 - 1, u + QUOIN, min(tops)))
             out.append(r2(p[0], p[1]) + [round(math.atan2(-d1[1], d1[0]), 4)] + r2(y0, min(tops) - 0.15, ix, iz))
     return {"pts": out, "color": spec.get("color", "#b9b1a0")} if out else None
 
@@ -391,7 +583,7 @@ def part_of(shape, f, g, spec):
 
 def bands(shape, spec):
     """Horizontal zones of the walls in another colour ('from' / 'to' metres above the ground): a stone ground
-    floor, a slate-clad mansard storey, a string course (a zone under 0.8 m high stands proud of the wall)."""
+    floor, a slate-clad mansard storey, a string course (a zone under COURSE m high stands proud of the wall)."""
     out = []
     dirs = [COMPASS[c] for c in spec.get("faces", [])]
     lo, hi = shape.datum + spec.get("from", -9.0), shape.datum + spec.get("to", 1e3)
@@ -400,11 +592,12 @@ def bands(shape, spec):
             continue
         side = 1 if f.dx * f.nz - f.dz * f.nx > 0 else -1
         b = f.seen.bounds
-        for g in polys(part_of(shape, f, f.seen.intersection(box(b[0] - 1, lo, b[2] + 1, hi)), spec), 0.15):
+        zone = part_of(shape, f, f.seen.intersection(box(b[0] - 1, lo, b[2] + 1, hi)), spec)
+        for g in polys(shape.cut_out(f, zone) if hi - lo < COURSE else zone, 0.03 if hi - lo < COURSE else 0.15):
             g = g.simplify(0.06)
             x, z = f.at(0.0)
             out.append({"x": round(x, 2), "z": round(z, 2), "yaw": round(f.yaw, 4), "pts": [r2(side * u, y) for u, y in list(g.exterior.coords)[:-1]]})
-    return {"zones": out, "color": spec["color"], "raised": hi - lo < 0.8} if out else None
+    return {"zones": out, "color": spec["color"], "raised": hi - lo < COURSE} if out else None
 
 
 def timber(shape, spec):
@@ -579,7 +772,7 @@ def portico(shape, spec, front):
     foot = shape.sample_h(x + f.nx * d, z + f.nz * d)
     ground = max(shape.datum, foot)
     top = max(ground + h, base + 0.1 if base > ground + 1 else 0.0)     # over the roof of a surveyed porch
-    shape.block(x, z, (foot + top) / 2, w / 2 + 0.2, (top - foot) / 2 + 0.7)
+    shape.block(x, z, (foot + top) / 2, w / 2 + 0.2, (top - foot) / 2 + 0.7, True)
     return {"x": round(x, 2), "y": round(foot, 2), "z": round(z, 2), "yaw": round(f.yaw, 4), "w": round(w, 2), "h": round(top - foot, 2),
             "depth": d, "count": int(spec.get("count", 4)), "color": spec.get("color", "#e8e0cd")}
 
@@ -596,7 +789,7 @@ def turrets(shape, spec, front):
         x, z = f.at(u, 0.1)
         top = f.top(u) or shape.datum + 10
         y0, y1 = top - spec.get("drop", 4.0), top + spec.get("rise", 0.3)
-        shape.block(x, z, (y0 + y1) / 2, r + 0.1, (y1 - y0) / 2 + r)
+        shape.block(x, z, (y0 + y1) / 2, r + 0.1, (y1 - y0) / 2 + r, True)
         out.append(r2(x, y0, z, y1))
     return {"pts": out, "r": r, "color": spec.get("color", "#efe6d2"), "roof": spec.get("roof", "#7b3b2c"), "spire": spec.get("spire", 3.4)}
 
@@ -683,7 +876,7 @@ def facade_extras(rec, extras, shape, front, rings, apex):
                 print(f"[heroes] {rec['egid']} {rec['name']}: no place found for '{key}' no. {i + 1}")
         put(key, [v for v in found if v is not None] or None)
 
-    for key, fn in (("letters", letters), ("crest", crest), ("sundial", sundial), ("rose", rose), ("mural", mural), ("canopies", canopies), ("portico", portico), ("pediment", pediment), ("turrets", turrets), ("bands", lambda sh, s, _: bands(sh, s))):
+    for key, fn in (("letters", letters), ("crest", crest), ("sundial", sundial), ("rose", rose), ("mural", mural), ("canopies", canopies), ("portico", portico), ("pediment", pediment), ("turrets", turrets)):
         if key in extras:
             several(key, lambda s: fn(shape, s, front))
     if "steppedGable" in extras:
@@ -698,5 +891,10 @@ def facade_extras(rec, extras, shape, front, rings, apex):
         put("lantern", lantern(shape, extras["lantern"], apex, front))
     if "belfry" in extras:
         put("belfry", belfry(shape, extras["belfry"], rings, apex, shape.sample_h))
+    for b in extras["bands"] if isinstance(extras.get("bands"), list) else [extras.get("bands") or {}]:
+        if b.get("to", 1e3) - b.get("from", -9.0) < COURSE:
+            shape.courses.append((shape.datum + b["from"], shape.datum + b["to"]))
     if "windows" in extras:
         several("windows", lambda s: windows(shape, s))
+    if "bands" in extras:
+        several("bands", lambda s: bands(shape, s))

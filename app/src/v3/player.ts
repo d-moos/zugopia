@@ -130,7 +130,7 @@ export class ChibiExplorerV3 {
     if (this.mode === "boat") {
       const shore = this.sampler.findNearbyShore(this.position.x, this.position.z, 90);
       if (!shore) return this.mode;
-      this.position.set(shore[0], this.sampler.standY(shore[0], shore[1], 0.4), shore[1]);
+      this.standAt(shore[0], shore[1], 0.4);
       this.setMode("bike");
       return this.mode;
     }
@@ -150,7 +150,7 @@ export class ChibiExplorerV3 {
     if (this.mode === "boat") {
       const shore = this.sampler.findNearbyShore(this.position.x, this.position.z, 650);
       if (shore) {
-        this.position.set(shore[0], this.sampler.standY(shore[0], shore[1], 0.4), shore[1]);
+        this.standAt(shore[0], shore[1], 0.4);
         this.setMode("walk");
         this.hopVel = 5.0;
         return true;
@@ -177,7 +177,7 @@ export class ChibiExplorerV3 {
         this.setMode("boat");
         return false;
       }
-      this.position.y = this.sampler.standY(this.position.x, this.position.z, 0.35);
+      this.standAt(this.position.x, this.position.z, 0.35);
       // Push out if landing directly on top of a building footprint
       if (this.chunks.hitsSolid(this.position.x, this.position.z, ChibiExplorerV3.BODY_RADIUS, this.clearsLowWalls())) {
         this.teleport(this.position.x, this.position.z);
@@ -572,9 +572,18 @@ export class ChibiExplorerV3 {
         if (found) break;
       }
     }
-    const y = this.sampler.standY(tx, tz, 0.35);
-    this.position.set(tx, y, tz);
+    this.standAt(tx, tz, 0.35);
     this.group.position.copy(this.position);
+  }
+
+  /** How much of the height of the feet is a stair, quay or pier on top of the ground (m). */
+  private stepped = 0;
+  /** The feet rise onto such a step, or drop off it, no faster than this (m/s), or the figure would jump. */
+  private static readonly STEP_SPEED = 5;
+
+  private standAt(x: number, z: number, min: number): void {
+    this.position.set(x, this.sampler.footY(x, z, min), z);
+    this.stepped = this.position.y - this.sampler.standOnDrawn(x, z, min);
   }
 
   private inBounds(x: number, z: number): boolean {
@@ -773,8 +782,13 @@ export class ChibiExplorerV3 {
       const bob = Math.sin(elapsed * 2.4) * 0.12;
       this.position.y = 0.24 + bob;
     } else {
-      const groundY = this.sampler.standY(this.position.x, this.position.z, 0.32);
-      this.position.y += (groundY - this.position.y) * Math.min(1, dt * 18);
+      const { x, z } = this.position;
+      const groundY = this.sampler.standOnDrawn(x, z, 0.32);
+      const from = this.position.y - this.stepped;
+      const step = this.sampler.footY(x, z, 0.32) - groundY - this.stepped;
+      const most = ChibiExplorerV3.STEP_SPEED * dt;
+      this.stepped += Math.max(-most, Math.min(most, step));
+      this.position.y = from + (groundY - from) * Math.min(1, dt * 18) + this.stepped;
     }
 
     this.group.position.copy(this.position);

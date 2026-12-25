@@ -3,6 +3,7 @@ import { GlobalTerrainSampler, WorldManifest } from "./types";
 import { createPBRFlagstones } from "../pbrTextures";
 import { MAP } from "../maps";
 import { splitInstancedByCell } from "./cellSplit";
+import { setSurveyed, SurveyedWalls } from "./surveyed";
 
 const WB = MAP.bounds;
 
@@ -111,6 +112,9 @@ export function buildWorldPropsV3(
     const stairTreads = sliceF(hdr[2]);
     const pierWood = sliceF(hdr[3]);
     const pierPosts = sliceF(hdr[4]);
+    setSurveyed(new SurveyedWalls(wallSides, pierWood.slice())); // (a copy: a view would keep the whole file)
+    sampler.addFooting(stairTreads);
+    sampler.addFooting(pierWood);
 
     const pbrStone = createPBRFlagstones();
     const avWallSideMat = new THREE.MeshStandardMaterial({
@@ -160,7 +164,7 @@ export function buildWorldPropsV3(
       postInst.computeBoundingSphere();
       group.add(postInst);
     }
-  }
+  } else setSurveyed(new SurveyedWalls(new Float32Array(0), new Float32Array(0)));
 
   // 1. ALL 90 REAL Zug Fountains (3 instanced draw calls!)
   if (p.fountains.length > 0) {
@@ -180,7 +184,7 @@ export function buildWorldPropsV3(
     bInst.castShadow = true;
 
     p.fountains.forEach(([x, , z], i) => {
-      const y = sampler.standY(x, z, 0.35);
+      const y = sampler.standOnDrawn(x, z, 0.35);
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -209,7 +213,7 @@ export function buildWorldPropsV3(
 
     // Yaw comes from the pipeline (facing the lake or the nearest path); benches without one are not exported.
     p.benches.forEach(([x, , z, yaw], i) => {
-      const y = sampler.standY(x, z, 0.35);
+      const y = sampler.standOnDrawn(x, z, 0.35);
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
@@ -240,7 +244,7 @@ export function buildWorldPropsV3(
     tInst.castShadow = true;
 
     p.playgrounds.forEach(([x, , z], i) => {
-      const y = sampler.standY(x, z, 0.35);
+      const y = sampler.standOnDrawn(x, z, 0.35);
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -279,7 +283,7 @@ export function buildWorldPropsV3(
     const lpCapInst = new THREE.InstancedMesh(lpCapGeo, ironMat, p.streetlamps.length);
 
     p.streetlamps.forEach(([x, , z], i) => {
-      const y = sampler.standY(x, z, 0.35);
+      const y = sampler.standOnDrawn(x, z, 0.35);
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -319,7 +323,7 @@ export function buildWorldPropsV3(
     postInst.castShadow = true;
 
     p.trailSigns.forEach((ts, i) => {
-      const y = sampler.standY(ts.x, ts.z, 0.35);
+      const y = sampler.standOnDrawn(ts.x, ts.z, 0.35);
       dummy.position.set(ts.x, y, ts.z);
       dummy.rotation.set(0, ts.yaw, 0);
       dummy.scale.set(1.15, 1.15, 1.15);
@@ -354,7 +358,7 @@ export function buildWorldPropsV3(
     const fr2Inst = new THREE.InstancedMesh(fRail2Geo, woodMat, p.alpineFences.length);
 
     p.alpineFences.forEach((fn, i) => {
-      const y = sampler.standY(fn.x, fn.z, 0.35);
+      const y = sampler.standOnDrawn(fn.x, fn.z, 0.35);
       dummy.position.set(fn.x, y, fn.z);
       dummy.rotation.set(0, fn.yaw, 0);
       dummy.scale.set(1, 1, 1);

@@ -48,7 +48,7 @@
   "fracTerrainWaterOverSurvey": 0.215,
   "medianSigned": 0.0,
   "medianAbs": 0.0,
-  "p90Abs": 2.0,
+  "p90Abs": 2.01,
   "p99Abs": 9.93,
   "maxAbs": 20.6,
   "worst": [
@@ -172,12 +172,12 @@
    }
   },
   "bathyDepthAtTerrainEdge": {
-   "nEdgeCells": 5715,
+   "nEdgeCells": 5701,
    "fracWithBathy": 0.911,
    "p10": -0.36,
    "median": 0.27,
    "p90": 1.24,
-   "p99": 4.44
+   "p99": 4.45
   }
  },
  "surveyedNodes": 430424

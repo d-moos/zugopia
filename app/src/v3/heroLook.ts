@@ -123,9 +123,8 @@ export class HeroLooks {
     return (kind === "wall" ? WALL_BUCKET : ROOF_BUCKET)[mat] ?? bucket;
   }
 
-  /** Tags all triangles and moves the heroes' ones to the bucket of their real material. */
-  rebucket(raw: Float32Array[], kind: "wall" | "roof", footprints: FootprintIndex): TaggedSlice[] {
-    const slices = raw.map((pos) => ({ pos, tags: footprints.tagTriangles(pos) }));
+  /** Moves the triangles of the heroes to the bucket of their real material. */
+  rebucket(slices: TaggedSlice[], kind: "wall" | "roof"): TaggedSlice[] {
     if (kind === "roof") this.adoptPorches(slices);
     const out = slices.map(() => ({ pos: [] as number[], tags: [] as number[], changed: false }));
     slices.forEach(({ pos, tags }, bucket) => {

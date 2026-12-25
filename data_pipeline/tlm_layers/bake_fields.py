@@ -37,7 +37,7 @@ MAIZE, ROOTS, CEREAL, PLOUGHED, RAPE, YOUNG, LEY, MEADOW, PASTURE, WET = range(1
 # Smaller parcels of a class are lawns, verges and vegetable beds
 MIN_AREA = {"8": 700.0, "4": 1200.0, "2": 250.0}
 # The class of root crops also holds house gardens (most of its area): a parcel with more than GARDEN of
-# its ground within NEAR metres of buildings is one, and stays lawn. Real fields are far below that.
+# its ground within NEAR metres of buildings or garden walls is one, and stays lawn. Real fields are far below that.
 NEAR, GARDEN = 12.0, 0.25
 # It holds town parks as well: no crops where more than TOWN of the parcel is built-up area (d_*.png alpha)
 TOWN, BUILT_UP = 0.3, 150
@@ -98,7 +98,8 @@ def is_garden(poly, kind, world, setting):
     x, z = x[inside], z[inside]
     if not len(x):
         return False
-    if world.building(x, z, NEAR).mean() > GARDEN:
+    # A garden wall is a sign of a garden too, but beside a meadow a wall mostly holds up a road or a railway
+    if world.building(x, z, NEAR, walls=kind <= YOUNG).mean() > GARDEN:
         return True
     return kind <= YOUNG and np.mean([setting.built_up(a, b) for a, b in zip(x, z)]) > TOWN
 

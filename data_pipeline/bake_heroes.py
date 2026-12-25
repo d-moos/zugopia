@@ -23,6 +23,7 @@ import numpy as np
 
 import region as R
 import build_v4_zug as B
+import openings as OP
 
 ROOT_TAG = re.compile(rb"<core:CityModel[^>]*>")
 
@@ -103,11 +104,15 @@ def main():
         roads = B.load_tlm_roads(lake_level)
         streets = [r["pts"] for r in roads or [] if r["level"] == "surface" and not r["foot"] and r["w"] >= 4.0]
         trees = {(cx, cz): [] for cx in R.CX_RANGE for cz in R.CZ_RANGE}
-        heroes = B.parse_citygml_chunks(lake_level, sample_h, trees, no_post_lines=[t["pts"] for t in manifest["railTracks"]], street_lines=streets)[4]
+        # (the neighbours, for what stands in front of the walls, come from the chunk files of the last full build)
+        heroes = B.parse_citygml_chunks(lake_level, sample_h, trees, no_post_lines=[t["pts"] for t in manifest["railTracks"]], street_lines=streets,
+                                        mesh_h=B.make_mesh_sampler(sample_h, manifest["tunnelPortals"]), drawn=OP.Drawn.from_files(R.CHUNK_DIR))[4]
 
     if not heroes:
         raise SystemExit("[heroes] none of the hero buildings was found: the manifest is left as it is")
     old = {h["egid"]: h for h in manifest.get("heroes") or []}
+    order = {egid: i for i, egid in enumerate(old)}
+    heroes.sort(key=lambda h: order.get(h["egid"], len(order)))     # (the full build's order: the cut-out sheets may have another)
     changed = [h["name"] for h in heroes if json.dumps(old.get(h["egid"]), sort_keys=True) != json.dumps(h, sort_keys=True)]
     manifest["heroes"] = heroes
     with open(manifest_path, "w", encoding="utf-8") as f:

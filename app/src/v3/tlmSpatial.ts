@@ -10,14 +10,18 @@
  * All queries are allocation-free and inspect only a single 25 m grid cell for normal radii.
  */
 
-const MIN_X = -1700;
-const MAX_X = 1700;
-const MIN_Z = -2200;
-const MAX_Z = 2700;
+import { MAP } from "../maps";
+
+/** The grid reaches a little past the map, for shapes that lie across its edge. */
+const EDGE = 200;
+const MIN_X = MAP.bounds.minX - EDGE;
+const MAX_X = MAP.bounds.maxX + EDGE;
+const MIN_Z = MAP.bounds.minZ - EDGE;
+const MAX_Z = MAP.bounds.maxZ + EDGE;
 const CELL_SIZE = 25;
 const INV_CELL = 1 / CELL_SIZE;
-const GRID_W = Math.ceil((MAX_X - MIN_X) / CELL_SIZE); // 136
-const GRID_H = Math.ceil((MAX_Z - MIN_Z) / CELL_SIZE); // 196
+const GRID_W = Math.ceil((MAX_X - MIN_X) / CELL_SIZE);
+const GRID_H = Math.ceil((MAX_Z - MIN_Z) / CELL_SIZE);
 /** Pre-expand solid AABBs on insertion so any query with radius <= SOLID_PAD needs only 1 cell lookup. */
 const SOLID_PAD = 2.0;
 

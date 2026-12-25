@@ -5,12 +5,16 @@
  */
 import * as THREE from "three";
 import type { WorldLayer } from "./index";
-import { SectorBuilder, SectorGroup, groundY, loadTlmJson, propMaterial, tlmLayerDisabled, upTri } from "./tlmShared";
+import { TERRAIN_CHUNK_SEGS } from "../types";
+import { CELL, SectorBuilder, SectorGroup, groundY, loadTlmJson, propMaterial, tlmLayerDisabled, upTri } from "./tlmShared";
 
 interface WaterJson {
   basins: { ring: [number, number][]; area: number }[];
-  ponds: { ring: [number, number][]; y: number; area: number }[];
+  ponds: { ring: [number, number][]; holes?: [number, number][][]; y: number; area: number }[];
 }
+
+/** Pond water stands this far (m) over the ground under it. */
+const POND_LIFT = 0.1;
 
 let sectors: SectorGroup | null = null;
 let waterMat: THREE.MeshStandardMaterial | null = null;
@@ -46,9 +50,56 @@ function pointInRing(ring: [number, number][], x: number, z: number): boolean {
   return inside;
 }
 
-function shapeTris(ring: [number, number][]): number[][] {
-  const contour = ring.map(([x, z]) => new THREE.Vector2(x, z));
-  return THREE.ShapeUtils.triangulateShape(contour, []);
+function shapeTris(ring: [number, number][], holes: [number, number][][] = []): number[][] {
+  const v2 = ([x, z]: [number, number]) => new THREE.Vector2(x, z);
+  return THREE.ShapeUtils.triangulateShape(ring.map(v2), holes.map((h) => h.map(v2)));
+}
+
+const QUAD = CELL / TERRAIN_CHUNK_SEGS;
+/** The edges of the drawn ground's triangles are the lines where one of these is a whole number. */
+const MESH_LINES: ((p: [number, number]) => number)[] = [([x]) => x / QUAD, ([, z]) => z / QUAD, ([x, z]) => (x + z) / QUAD];
+
+/** The part of a convex polygon where k <= f <= k + 1. */
+function clipBand(poly: [number, number][], f: (p: [number, number]) => number, k: number): [number, number][] {
+  let out = poly;
+  for (const inside of [(v: number) => v - k, (v: number) => k + 1 - v]) {
+    const src = out;
+    out = [];
+    for (let i = 0; i < src.length; i++) {
+      const p = src[i], q = src[(i + 1) % src.length];
+      const a = inside(f(p)), b = inside(f(q));
+      if (a >= 0) out.push(p);
+      if (a >= 0 !== b >= 0) {
+        const t = a / (a - b);
+        out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+      }
+    }
+  }
+  return out;
+}
+
+/** Cuts a triangle along the ground mesh, so that each piece lies over one flat triangle of it. */
+function cutToMesh(tri: [number, number][]): [number, number][][] {
+  let parts = [tri];
+  for (const f of MESH_LINES) {
+    parts = parts.flatMap((part) => {
+      const v = part.map(f);
+      const out: [number, number][][] = [];
+      for (let k = Math.floor(Math.min(...v)); k < Math.max(...v); k++) out.push(clipBand(part, f, k));
+      return out.filter((p) => p.length >= 3);
+    });
+  }
+  return parts;
+}
+
+/** The points of a segment a-b where it crosses the edges of the ground mesh, with both ends. */
+function splitAtMesh(a: [number, number], b: [number, number]): [number, number][] {
+  const ts = [0, 1];
+  for (const f of MESH_LINES) {
+    const fa = f(a), fb = f(b);
+    for (let k = Math.ceil(Math.min(fa, fb)); k < Math.max(fa, fb); k++) ts.push((k - fa) / (fb - fa));
+  }
+  return ts.sort((p, q) => p - q).map((t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
 }
 
 const layer: WorldLayer = {
@@ -116,11 +167,12 @@ const layer: WorldLayer = {
     }
 
     const bank = new THREE.Color("#7aa35a");
-    for (const { ring, y } of data.ponds) {
+    for (const { ring, holes = [], y } of data.ponds) {
       tlm.addGrassPolygon(ring, 0.48);
       tlm.addSolidPolygon(ring, 0);
-      // The pond bed in the 4 m DEM is flat at about the surveyed level, but the drawn 8 m terrain mesh
-      // bulges above it, so lift the water to the 85th percentile of the drawn ground inside the outline.
+      // The drawn 8 m ground mesh cuts across the shores of a pond. The water lies level at the height most
+      // of the drawn ground inside the outline stays under, and follows the ground where that rises above:
+      // so the shore is the surveyed outline all round, and no ground ever sticks out of the water.
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
       for (const [x, z] of ring) {
         minX = Math.min(minX, x); maxX = Math.max(maxX, x);
@@ -129,19 +181,30 @@ const layer: WorldLayer = {
       const hs: number[] = [];
       for (let x = minX + 1; x < maxX; x += 2) {
         for (let z = minZ + 1; z < maxZ; z += 2) {
-          if (pointInRing(ring, x, z)) hs.push(groundY(sampler, x, z));
+          if (pointInRing(ring, x, z) && !holes.some((h) => pointInRing(h, x, z))) hs.push(groundY(sampler, x, z));
         }
       }
       hs.sort((a, b) => a - b);
-      const p85 = hs.length ? hs[Math.floor(hs.length * 0.85)] : y;
-      const level = Math.max(y, p85) + 0.1;
-      addSurface(ring, level, pondCol);
+      const level = (hs.length ? hs[Math.floor(hs.length * 0.7)] : y) + POND_LIFT;
+      const at = ([x, z]: [number, number]) => [x, Math.max(level, groundY(sampler, x, z) + POND_LIFT), z];
+      const pts = [ring, ...holes].flat();
+      for (const [a, b, c] of shapeTris(ring, holes)) {
+        for (const part of cutToMesh([pts[a], pts[b], pts[c]])) {
+          const area = THREE.ShapeUtils.area(part.map(([x, z]) => new THREE.Vector2(x, z)));
+          if (Math.abs(area) < 1e-4) continue;
+          const p = part.map(at);
+          if (area > 0) p.reverse(); // face up
+          // Lit as level water, also where it follows the ground
+          for (let i = 2; i < p.length; i++) sb.addTri("water", p[0], p[i - 1], p[i], pondCol, [0, 1, 0]);
+        }
+      }
       // low grassy bank from the water edge down into the ground, so an edge above the shore never floats
-      const n = ring.length;
-      for (let i = 0; i < n; i++) {
-        const a = ring[i], b = ring[(i + 1) % n];
-        const ga = groundY(sampler, a[0], a[1]) - 0.3, gb = groundY(sampler, b[0], b[1]) - 0.3;
-        sb.addQuad("props", [a[0], level, a[1]], [a[0], Math.min(ga, level - 0.3), a[1]], [b[0], Math.min(gb, level - 0.3), b[1]], [b[0], level, b[1]], bank);
+      for (const shore of [ring, ...holes]) {
+        for (let i = 0; i < shore.length; i++) {
+          const p = splitAtMesh(shore[i], shore[(i + 1) % shore.length]).map(at);
+          const foot = p.map(([x, h, z]) => [x, Math.min(groundY(sampler, x, z), h) - 0.3, z]);
+          for (let k = 1; k < p.length; k++) sb.addQuad("props", p[k - 1], foot[k - 1], foot[k], p[k], bank);
+        }
       }
     }
 

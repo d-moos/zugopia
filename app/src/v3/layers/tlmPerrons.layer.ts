@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { WorldLayer } from "./index";
 import { dataUrl } from "../../maps";
+import { PathIndex, railBedTop } from "../bridges";
 
 /**
  * Surveyed swissTLM3D 'Perron' station platforms (asset: /data/v4/tlm/perrons.json, written by
@@ -33,6 +34,8 @@ const COPING_W = 0.45;
 const TACTILE_IN = 0.8;
 const TACTILE_W = 0.14;
 const MAX_SKIRT = 1.3;
+/** The slab stands at least this far (m) over a ballast bed reaching under its edge. */
+const OVER_BED = 0.1;
 
 class TriBuf {
   pos: number[] = [];
@@ -61,6 +64,43 @@ class TriBuf {
   }
 }
 
+/**
+ * Lays the quad (corners in XZ) on the slab: cut at its triangles, `lift` m above each of them. The surveyed
+ * corners differ in height, so a strip that only followed its own edge would run into the slab.
+ */
+function layOnSlab(buf: TriBuf, quad: [number, number][], slab: THREE.Vector3[][], lift: number): void {
+  const x0 = Math.min(...quad.map((q) => q[0]));
+  const x1 = Math.max(...quad.map((q) => q[0]));
+  const z0 = Math.min(...quad.map((q) => q[1]));
+  const z1 = Math.max(...quad.map((q) => q[1]));
+  for (const [a, b, c] of slab) {
+    if (Math.min(a.x, b.x, c.x) > x1 || Math.max(a.x, b.x, c.x) < x0 || Math.min(a.z, b.z, c.z) > z1 || Math.max(a.z, b.z, c.z) < z0) continue;
+    const det = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+    if (Math.abs(det) < 1e-6) continue;
+    let poly = quad;
+    for (const [p, q] of [[a, b], [b, c], [c, a]]) {
+      const side = (v: [number, number]) => ((q.x - p.x) * (v[1] - p.z) - (q.z - p.z) * (v[0] - p.x)) * Math.sign(det);
+      const cut: [number, number][] = [];
+      poly.forEach((v, i) => {
+        const w = poly[(i + 1) % poly.length];
+        const sv = side(v);
+        const sw = side(w);
+        if (sv >= 0) cut.push(v);
+        if (sv >= 0 !== sw >= 0) cut.push([v[0] + ((w[0] - v[0]) * sv) / (sv - sw), v[1] + ((w[1] - v[1]) * sv) / (sv - sw)]);
+      });
+      poly = cut;
+      if (poly.length < 3) break;
+    }
+    if (poly.length < 3) continue;
+    const on = poly.map(([x, z]) => {
+      const u = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / det;
+      const v = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / det;
+      return new THREE.Vector3(x, a.y + (b.y - a.y) * u + (c.y - a.y) * v + lift, z);
+    });
+    for (let i = 1; i + 1 < on.length; i++) buf.tri(on[0], on[i], on[i + 1], true);
+  }
+}
+
 function nameBoardTexture(name: string): THREE.CanvasTexture {
   const cv = document.createElement("canvas");
   cv.width = 512;
@@ -84,7 +124,7 @@ function nameBoardTexture(name: string): THREE.CanvasTexture {
 
 const layer: WorldLayer = {
   name: "tlm-perrons",
-  async install({ sampler, chunkManager }) {
+  async install({ manifest, sampler, chunkManager }) {
     const res = await fetch(dataUrl("tlm/perrons.json"));
     if (!res.ok) return;
     const data = (await res.json()) as { platforms: Perron[] };
@@ -96,11 +136,14 @@ const layer: WorldLayer = {
     const coping = new TriBuf();
     const tactile = new TriBuf();
     const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    const tracks = new PathIndex(manifest.railTracks.map((t) => t.pts));
 
     for (const p of data.platforms) {
       const r = p.ring;
       const n = r.length;
       if (n < 3) continue;
+      // A track bed can stand higher than surveyed (it stays above the drawn ground): the slab goes with it
+      for (const v of r) v[2] = Math.max(v[2], railBedTop(manifest, tracks, sampler, v[0], v[1]) + OVER_BED);
       chunkManager.tlm.addGrassPolygon(
         r.map((v) => [v[0], v[1]] as const),
         0.38
@@ -109,9 +152,8 @@ const layer: WorldLayer = {
       // Top slab: triangulate the real (often concave) outline in the XZ plane.
       const contour = r.map((v) => new THREE.Vector2(v[0], v[1]));
       const tris = THREE.ShapeUtils.triangulateShape(contour, []);
-      for (const [a, b, c] of tris) {
-        deck.tri(V(r[a][0], r[a][2], r[a][1]), V(r[b][0], r[b][2], r[b][1]), V(r[c][0], r[c][2], r[c][1]), true);
-      }
+      const slab = tris.map((t) => t.map((k) => V(r[k][0], r[k][2], r[k][1])));
+      for (const [a, b, c] of slab) deck.tri(a, b, c, true);
 
       // Ring orientation -> outward edge normal (dz, -dx) for a positive signed area.
       let area2 = 0;
@@ -152,19 +194,24 @@ const layer: WorldLayer = {
         // Inward offsets for the coping stone and the tactile line (edge-local strips).
         const ix = -ox;
         const iz = -oz;
-        const strip = (buf: TriBuf, d0: number, d1: number, lift: number) => {
-          buf.quad(
-            V(a[0] + ix * d0, a[2] + lift, a[1] + iz * d0),
-            V(b[0] + ix * d0, b[2] + lift, b[1] + iz * d0),
-            V(b[0] + ix * d1, b[2] + lift, b[1] + iz * d1),
-            V(a[0] + ix * d1, a[2] + lift, a[1] + iz * d1),
-            true
+        const strip = (buf: TriBuf, d0: number, d1: number, lift: number) =>
+          layOnSlab(
+            buf,
+            [
+              [a[0] + ix * d0, a[1] + iz * d0],
+              [b[0] + ix * d0, b[1] + iz * d0],
+              [b[0] + ix * d1, b[1] + iz * d1],
+              [a[0] + ix * d1, a[1] + iz * d1],
+            ],
+            slab,
+            lift
           );
-        };
         strip(coping, 0, COPING_W, 0.025);
         strip(tactile, TACTILE_IN, TACTILE_IN + TACTILE_W, 0.035);
       }
     }
+
+    sampler.addFooting(deck.pos); // one stands on the platforms
 
     const deckMat = new THREE.MeshStandardMaterial({ color: "#b9b4ab", roughness: 0.86 });
     const skirtMat = new THREE.MeshStandardMaterial({ color: "#d8d1c3", roughness: 0.8 });

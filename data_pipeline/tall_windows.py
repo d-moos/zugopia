@@ -1,10 +1,8 @@
 """
 Windows of tall and long buildings.
 
-build_v4_zug.py places the windows of ordinary houses wall triangle by wall triangle and stops after 5-6 storeys,
-14 columns per triangle or 180 windows. A high-rise or a long block then has glass on its lowest storeys or on some
-of its walls only. Such buildings are handled here instead: hero_extras.HeroShape joins the triangles into facades,
-and every visible wall gets rows from the ground to the roof.
+Ordinary houses get single windows on at most six storeys (openings.py). A high-rise or a long block would then have
+glass on its lowest storeys or on some of its walls only: here every visible wall gets rows from the ground to the roof.
 
   modern buildings   one record per storey and unbroken stretch of wall: a glazed row (style = ROW_OFFICE + width,
                      or ROW_FLATS + width for blocks of flats). The game cuts it into bays, so that a 25-storey tower
@@ -13,18 +11,13 @@ and every visible wall gets rows from the ground to the roof.
 """
 import math
 
-from shapely.geometry import box
-from shapely.prepared import prep
-
-import hero_extras as HX
+import openings as OP
 
 ROW_OFFICE = 10.0       # window record style: 10 + width in m
 ROW_FLATS = 1000.0      # window record style: 1000 + width in m
 ROW_H = 1.55            # height of a glazed row (the game's bay geometry has the same height)
 CELL = 1.7              # a row is made of cells this wide
 MAX_SINGLE = 300
-SHOP, ENTRANCE = 3, 4
-OUT = 0.14              # window records stand this far in front of the wall
 
 # More storeys than the ordinary rule covers / more windows than it may place
 TALL_STOREYS = 6.4
@@ -79,103 +72,49 @@ def curve_pieces(facades):
     return out
 
 
-def find_door(shape, walls):
-    """(facade, u, floor height) of the entrance: on the first of these walls that stands on the ground somewhere,
-    as near to its middle as possible (not on the roof of an annex in front of it)."""
-    for f in walls:
-        u0, _, u1, _ = f.seen.bounds
-        um = 0.5 * (u0 + u1)
-        fits = prep(f.seen.buffer(0.05))
-        for i in range(2 * int((u1 - u0) / 2 - 1.3) + 1):
-            u = um + (0.5 * ((i + 1) // 2)) * (1 if i % 2 else -1)
-            foot = f.bottom(u)
-            if foot is None or not u0 + 1.25 < u < u1 - 1.25:
-                continue
-            ground = shape.sample_h(*f.at(u, 0.5))
-            if foot - ground < 1.2 and fits.contains(box(u - 1.2, max(foot, ground) + 0.3, u + 1.2, max(foot, ground) + 2.6)):
-                return f, u, max(foot, ground)
-    return None, None, None
-
-
-def place(shape, style, floor_h, rows, flats, has_shops, faces_street):
-    """(window records [x, y, z, yaw, style], door records [x, y, z, yaw])."""
-    wins, doors = [], []
-    high = [f for f in shape.facades if f.seen.bounds[3] - f.seen.bounds[1] >= 2.4]
-    curved = curve_pieces([f for f in high if f.width >= 0.7]) if style == 2 else set()
-    walls = [f for f in high if f.width >= 2.4 or id(f) in curved]
-    if not walls:
-        return wins, doors
-
-    def mid(f):
-        b = f.seen.bounds
-        return f.at(0.5 * (b[0] + b[2]))
-
-    street = {id(f): faces_street(*mid(f), f.nx, f.nz) for f in walls}
-    on_ground = [f for f in walls if f.seen.bounds[1] < shape.datum + 1.5 and f.width >= 4.2]
-    front, door_u, door_y = find_door(shape, sorted(on_ground, key=lambda f: (not street[id(f)], -f.seen.area)))
-    top = max(f.poly.bounds[3] for f in walls)
-    n_rows = rows if rows is not None else max(1, int((top - shape.datum) / floor_h))
-    spacing = 3.1
-    if style != 2:
-        spacing = max(spacing, sum(f.seen.area for f in walls) / floor_h / MAX_SINGLE)
-
-    for f in walls:
+def place_rows(job, walls, wins):
+    """Glazed rows of a modern building: one record [x, y, z, yaw, style] per storey and unbroken stretch of free wall
+    (openings.py works out what is free)."""
+    floor_h, rows = job.tall
+    high = [f for f in walls if f.high_enough()]
+    curved = curve_pieces([f for f in high if f.width >= 0.7])
+    high = [f for f in high if f.width >= 2.4 or id(f) in curved]
+    if not high:
+        return
+    top = max(f.poly.bounds[3] for f in high)
+    n_rows = rows if rows is not None else max(1, int((top - job.datum) / floor_h))
+    for f in high:
         piece = f.width < 2.4      # one flat piece of a rounded wall: a single pane from edge to edge
-        room = f.seen.buffer(-0.06 if piece else -0.22, join_style=2)
+        least = 0.6 if piece else OP.MIN_PANE
+        if piece:
+            f.set_margin(0.06)
+        room = f.room
         if room.is_empty:
             continue
         u0, y_lo, u1, y_hi = room.bounds
-        fits = prep(room)
-        if f is front:
-            x, z = f.at(door_u, OUT)
-            if style == 2 or has_shops:
-                wins.append([x, door_y + 1.25, z, f.yaw, float(ENTRANCE)])
-            else:
-                doors.append([x, door_y + 1.15, z, f.yaw])
+        n = max(1, int((u1 - u0) / CELL))
+        w = (u1 - u0) / n
         # storeys are counted from the building's ground level; on a slope the downhill walls reach below it
-        for k in range(-max(0, int((shape.datum - y_lo) / floor_h)), n_rows):
-            y0 = shape.datum + k * floor_h + 0.95
-            if y0 + ROW_H > y_hi:
-                break
-            if y0 < y_lo:
-                continue
-            if k == 0 and has_shops and street[id(f)]:
-                n = int((u1 - u0 - 0.4) / 3.4)
-                done = False
-                for i in range(n):
-                    u = 0.5 * (u0 + u1) + (i - (n - 1) / 2) * 3.4
-                    if f is front and abs(u - door_u) < 2.8:
-                        continue
-                    gx, gz = f.at(u, 0.5)
-                    g = shape.sample_h(gx, gz)
-                    if abs(g - shape.datum) < 0.9 and fits.contains(box(u - 1.35, g + 0.35, u + 1.35, g + 2.5)):
-                        x, z = f.at(u, OUT)
-                        wins.append([x, g + 1.45, z, f.yaw, float(SHOP)])
-                        done = True
-                if done:
-                    continue
-            by_door = 1.7 if f is front and y0 < door_y + 2.8 and y0 + ROW_H > door_y else 0.0
-            if style == 2:
-                n = max(1, int((u1 - u0) / CELL))
-                w = (u1 - u0) / n
-                run = []
-                for i in range(n + 1):
-                    u = u0 + (i + 0.5) * w
-                    ok = i < n and fits.contains(box(u - w / 2 + 0.02, y0, u + w / 2 - 0.02, y0 + ROW_H)) and not (by_door and abs(u - door_u) < by_door + w / 2)
-                    if ok:
-                        run.append(u)
-                    elif run:
-                        if len(run) * w >= (0.6 if piece else 1.6):
-                            x, z = f.at(0.5 * (run[0] + run[-1]), OUT)
-                            wins.append([x, y0 + ROW_H / 2, z, f.yaw, (ROW_FLATS if flats else ROW_OFFICE) + round(len(run) * w, 1)])
-                        run = []
-            else:
-                n = max(1, int((u1 - u0 - 1.5) / spacing) + 1)
-                for i in range(n):
-                    u = 0.5 * (u0 + u1) + (i - (n - 1) / 2) * spacing
-                    if by_door and abs(u - door_u) < by_door:
-                        continue
-                    if fits.contains(box(u - 0.6, y0 - 0.05, u + 0.6, y0 + 1.4)):
-                        x, z = f.at(u, OUT)
-                        wins.append([x, y0 + 0.7, z, f.yaw, float(style)])
-    return wins, doors
+        ys = [job.datum + k * floor_h + 0.95 + ROW_H / 2 for k in range(-max(0, int((job.datum - y_lo) / floor_h) + 1), n_rows)]
+        ys = [y for y in ys if y - OP.ROW_DOWN > y_lo - 0.9 and y + OP.ROW_UP < y_hi + 0.9]
+        ys = OP.settle(f, ys, 0.4, OP.ROW_DOWN, OP.ROW_UP)
+        for y in OP.own_lines(f, ys, floor_h, n_rows, least / 2, OP.ROW_DOWN, OP.ROW_UP):
+            free = f.gaps(y - OP.ROW_DOWN, y + OP.ROW_UP)
+            run, had = [], len(wins)
+            for i in range(n + 1 if free else 0):
+                a = u0 + i * w
+                ok = i < n and any(g0 <= a + 0.02 and a + w - 0.02 <= g1 for g0, g1 in free)
+                depth = f.plane(a, a + w, y - OP.ROW_DOWN, y + OP.ROW_UP) if ok else None
+                if run and (not ok or abs(depth - run[-1][1]) > 0.03):     # (a new record where the wall steps back)
+                    width = round(len(run) * w, 1)
+                    if width >= least:
+                        wins.append(f.record(0.5 * (run[0][0] + run[-1][0]), y, (ROW_FLATS if job.flats else ROW_OFFICE) + width, width / 2, OP.ROW_DOWN, OP.ROW_UP))
+                    run = []
+                if ok:
+                    run.append((a + w / 2, depth))
+            if len(wins) == had and free:
+                # too little is free for the cells of this wall: one pane as wide as the widest gap
+                a, b = max(free, key=lambda g: g[1] - g[0])
+                width = math.floor((b - a) * 10) / 10
+                if width >= least:
+                    wins.append(f.record(0.5 * (a + b), y, (ROW_FLATS if job.flats else ROW_OFFICE) + width, width / 2, OP.ROW_DOWN, OP.ROW_UP))

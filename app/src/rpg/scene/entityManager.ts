@@ -90,7 +90,7 @@ export class RpgEntityManager {
   private buildDoorPortal(interior: InteriorDef): DoorPortalEntry {
     const group = new THREE.Group();
     const { x, z } = interior.overworldDoor;
-    const y = this.sampler.standY(x, z, 0.3);
+    const y = this.sampler.footY(x, z, 0.3);
 
     const matGlow = new THREE.MeshBasicMaterial({
       color: interior.style === "zytturm" ? "#60a5fa" : "#fbbf24",
@@ -142,7 +142,7 @@ export class RpgEntityManager {
     for (const entry of this.overworldNpcs.values()) {
       const loc = resolveNpcLocation(entry.def, evalSnap);
       if (loc && loc.kind === "overworld") {
-        const y = this.sampler.standY(loc.x, loc.z, 0.3);
+        const y = this.sampler.footY(loc.x, loc.z, 0.3);
         entry.pos.set(loc.x, y, loc.z);
         entry.model.root.position.copy(entry.pos);
         entry.model.root.rotation.y = loc.yaw;
@@ -246,7 +246,7 @@ export class RpgEntityManager {
       const stage = qDef?.stages.find((st) => st.id === qState.stageId);
       const obj = stage?.objectives.find((o) => !qState.completedObjectives.includes(o.id) && o.markerPos);
       if (obj?.markerPos) {
-        const my = this.sampler.standY(obj.markerPos.x, obj.markerPos.z, 0.3);
+        const my = this.sampler.footY(obj.markerPos.x, obj.markerPos.z, 0.3);
         this.questBeaconGroup.position.set(obj.markerPos.x, my + 0.15, obj.markerPos.z);
         this.questBeaconRing.scale.setScalar(1 + Math.sin(elapsed * 3.2) * 0.12);
         this.questBeaconGroup.visible = true;

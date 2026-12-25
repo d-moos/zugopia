@@ -136,6 +136,12 @@ function surroundGeometry(shape: PaneShape, w: number, h: number, t: number, dep
   return new THREE.ExtrudeGeometry(outer, { depth, bevelEnabled: false, curveSegments: ARC_SEGMENTS });
 }
 
+/**
+ * How far the front of each kind of part stands off the wall (m). Kinds that can lie on each other are at least 3 cm
+ * apart, or they flicker. String courses, corner stones, frames and sills never overlap: hero_extras.py keeps them apart.
+ */
+const FRONT = { zone: 0.03, timber: 0.06, quoin: 0.07, pane: 0.095, bars: 0.13 };
+
 function addWindows(h: HeroRecord, sets: HeroWindows[], solid: Solid, out: THREE.Group, glass: { classic: THREE.Material; modern: THREE.Material }) {
   for (const set of sets) {
     const strip = set.style === "strip";
@@ -167,9 +173,10 @@ function addWindows(h: HeroRecord, sets: HeroWindows[], solid: Solid, out: THREE
       const tags = new Float32Array(pts.length * 2);
       const mesh = new THREE.InstancedMesh(geo, strip ? glass.modern : glass.classic, pts.length);
       const surround = strip ? null : surroundGeometry(shape, w, hh, Math.min(0.2, w * 0.17), 0.16);
-      pts.forEach(([x, y, z, yaw, pw, ph], i) => {
+      pts.forEach((p, i) => {
+        const [x, y, z, yaw, pw, ph, shutter = 0] = p;
         const f = wallFrame(x, y, z, yaw);
-        const m = f.clone().multiply(at(0, 0, 0.07));
+        const m = f.clone().multiply(at(0, 0, FRONT.pane));
         if (strip) m.scale(new THREE.Vector3(pw, ph, 1));
         mesh.setMatrixAt(i, m);
         if (tint) mesh.setColorAt(i, tint);
@@ -184,11 +191,12 @@ function addWindows(h: HeroRecord, sets: HeroWindows[], solid: Solid, out: THREE
         solid.add(surround!, frameColour, f);
         solid.box(frameColour, f, 0, -ph / 2 - 0.12, 0.12, pw + 0.5, 0.16, 0.26); // sill
         if (set.style !== "slit") {
-          solid.box("#fbf7ec", f, 0, -0.02 * ph, 0.08, 0.07, ph * 0.94, 0.05);
-          solid.box("#fbf7ec", f, 0, ph * 0.12, 0.08, pw, 0.07, 0.05);
-          if (ph > 3) solid.box("#fbf7ec", f, 0, -ph * 0.16, 0.08, pw, 0.07, 0.05);
+          const bar = FRONT.bars - 0.025;
+          solid.box("#fbf7ec", f, 0, -0.02 * ph, bar, 0.07, ph * 0.94, 0.05);
+          solid.box("#fbf7ec", f, 0, ph * 0.12, bar, pw, 0.07, 0.05);
+          if (ph > 3) solid.box("#fbf7ec", f, 0, -ph * 0.16, bar, pw, 0.07, 0.05);
         }
-        if (set.shutters) for (const s of [-1, 1]) solid.box(set.shutters, f, s * (pw * 0.75 + 0.2), 0, 0.09, pw * 0.5, ph, 0.08);
+        if (set.shutters && shutter) for (const s of [-1, 1]) solid.box(set.shutters, f, s * (pw / 2 + 0.2 + shutter / 2), 0, 0.1, shutter, ph, 0.08);
       });
       surround?.dispose();
       geo.setAttribute("aBldg", new THREE.InstancedBufferAttribute(tags, 2));
@@ -222,7 +230,7 @@ function addBands(b: NonNullable<HeroRecord["bands"]>[number], solid: Solid) {
     const f = wallFrame(zone.x, 0, zone.z, zone.yaw);
     const s = new THREE.Shape(zone.pts.map(([x, y]) => new THREE.Vector2(x, y)));
     const g = b.raised ? new THREE.ExtrudeGeometry(s, { depth: 0.18, bevelEnabled: false }) : new THREE.ShapeGeometry(s);
-    solid.add(g, b.color, f, b.raised ? undefined : at(0, 0, 0.03));
+    solid.add(g, b.color, f, b.raised ? undefined : at(0, 0, FRONT.zone));
     g.dispose();
   }
 }
@@ -233,8 +241,8 @@ function addQuoins(q: NonNullable<HeroRecord["quoins"]>, solid: Solid) {
     const step = (y1 - y0) / n;
     for (let k = 0; k < n; k++) {
       const s = k % 2 ? 0.95 : 0.62;
-      // The block's outer corner stands 6 cm proud of the building's corner on both walls
-      const off = s / 2 - 0.06;
+      // The block's outer corner stands proud of the building's corner on both walls
+      const off = s / 2 - FRONT.quoin;
       const f = wallFrame(x + ix * off, y0 + (k + 0.5) * step, z + iz * off, yaw);
       solid.box(q.color, f, 0, 0, 0, s, step - 0.05, s);
     }
@@ -248,7 +256,7 @@ function addTimber(t: NonNullable<HeroRecord["timber"]>, solid: Solid) {
       const a = w.side * u0;
       const b = w.side * u1;
       const len = Math.hypot(b - a, y1 - y0);
-      solid.box(t.color, f, (a + b) / 2, (y0 + y1) / 2, -0.01, len + 0.1, 0.24, 0.12, Math.atan2(y1 - y0, b - a));
+      solid.box(t.color, f, (a + b) / 2, (y0 + y1) / 2, FRONT.timber - 0.06, len + 0.1, 0.24, 0.12, Math.atan2(y1 - y0, b - a));
     }
   }
 }
@@ -429,12 +437,12 @@ function addSundial(s: NonNullable<HeroRecord["sundial"]>[number], solid: Solid,
   const f = wallFrame(s.x, s.y, s.z, s.yaw);
   const a = s.size / 2;
   solid.box(s.color, f, 0, 0, 0.02, s.size, s.size, 0.12);
-  solid.box("#f3e8cf", f, 0, 0, 0.05, s.size * 0.84, s.size * 0.84, 0.1);
+  solid.box("#f3e8cf", f, 0, 0, 0.06, s.size * 0.84, s.size * 0.84, 0.12);
   // Hour lines fan out below the pointer
   for (let i = -3; i <= 3; i++) {
     const t = (i / 3) * 1.2;
     const len = a * 0.95;
-    solid.box("#6b3a32", f, Math.sin(t) * len * 0.5, a * 0.45 - Math.cos(t) * len * 0.5, 0.11, 0.06, len, 0.03, t);
+    solid.box("#6b3a32", f, Math.sin(t) * len * 0.5, a * 0.45 - Math.cos(t) * len * 0.5, 0.14, 0.06, len, 0.03, t);
   }
   gold.box("#ffffff", f, 0, a * 0.3, 0.22, 0.07, a * 0.5, 0.3);
 }

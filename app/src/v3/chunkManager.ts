@@ -22,10 +22,12 @@ import {
 } from "./buildingDetails";
 import { buildChunkTrees, ChunkCrown, createTreeLibrary, TreeLibrary } from "./foliage";
 import { FootprintIndex } from "./footprintIndex";
-import { HeroLooks, type Painter } from "./heroLook";
+import { HeroLooks, type Painter, type TaggedSlice } from "./heroLook";
 import { applyOcclusionCutout, NO_BUILDING } from "./occlusionCutout";
+import { Skyline } from "./depthRange";
 import { TlmSpatialIndex } from "./tlmSpatial";
 import { applyGroundMaterial, loadGroundDetail } from "./groundMaterial";
+import { tagRoofs, tagWalls, WallFinder } from "./roofTags";
 import { dataUrl } from "../maps";
 import { hudLive } from "../ui/hud/hudBridge";
 import { BUDGET } from "../device";
@@ -93,15 +95,13 @@ type TintKind = "none" | "soft" | "flatRoof" | "modern";
 function buildTriMeshGeometry(
   posArr: Float32Array,
   isRoof: boolean,
-  footprints: FootprintIndex,
+  tags: Float32Array,
   tint: TintKind = "soft",
-  painter?: Painter,
-  knownTags?: Float32Array
+  painter?: Painter
 ): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
   // Footprint centre of the owning building, so a whole building can fade when it hides the player
-  const tags = knownTags ?? footprints.tagTriangles(posArr);
   geo.setAttribute("aBldg", new THREE.BufferAttribute(tags, 2));
   geo.computeVertexNormals();
 
@@ -173,6 +173,8 @@ export class ChunkManager {
   public activeChunkCount = 0;
   public onChunkGroundLoaded?: () => void;
   public readonly tlm = new TlmSpatialIndex(() => this.onChunkGroundLoaded?.());
+  /** Heights of the bridges and of the buildings loaded so far */
+  public readonly skyline: Skyline;
 
   private readonly manifest: WorldManifest;
   private readonly sampler: GlobalTerrainSampler;
@@ -228,6 +230,14 @@ export class ChunkManager {
   ) {
     this.manifest = manifest;
     this.sampler = sampler;
+    this.skyline = new Skyline(manifest.meta.bounds);
+    for (const { pts } of manifest.roadBridges ?? []) {
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, ay, az] = pts[i - 1];
+        const [bx, by, bz] = pts[i];
+        this.skyline.raise(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), Math.max(ay, by));
+      }
+    }
 
     this.maskCanvas = document.createElement("canvas");
     this.maskCanvas.width = 64;
@@ -587,13 +597,15 @@ export class ChunkManager {
       let ptr = 0;
       const looks = HeroLooks.forChunk(this.manifest.heroes, footprints);
       /** The next `count` geometry buckets of the file, heroes sorted into their real materials */
-      const buckets = (count: number, first: number, kind: "wall" | "roof"): { pos: Float32Array; tags?: Float32Array }[] => {
+      const buckets = (count: number, first: number, kind: "wall" | "roof"): TaggedSlice[] => {
         const out: Float32Array[] = [];
         for (let i = 0; i < count; i++) {
           out.push(body.subarray(ptr, ptr + header[first + i]));
           ptr += header[first + i];
         }
-        return looks ? looks.rebucket(out, kind, footprints) : out.map((pos) => ({ pos }));
+        const tags = (kind === "roof" ? tagRoofs : tagWalls)(out, footprints);
+        const slices = out.map((pos, i) => ({ pos, tags: tags[i] }));
+        return looks ? looks.rebucket(slices, kind) : slices;
       };
 
       // 6 PBR Roof buckets
@@ -602,9 +614,9 @@ export class ChunkManager {
       for (let i = 0; i < 6; i++) {
         const { pos: slice, tags } = roofs[i];
         if (slice.length >= 9) {
-          const geo = buildTriMeshGeometry(slice, true, footprints, i === 3 ? "flatRoof" : "soft", looks?.painter("roof", i), tags);
+          const geo = buildTriMeshGeometry(slice, true, tags, i === 3 ? "flatRoof" : "soft", looks?.painter("roof", i));
           disposables.push(geo);
-          roofSlices.push({ bucket: i, pos: slice, tags: geo.getAttribute("aBldg").array as Float32Array });
+          roofSlices.push({ bucket: i, pos: slice, tags });
           const mesh = new THREE.Mesh(geo, this.roofMats[i]);
           mesh.name = `roof:${i}`;
           mesh.castShadow = true;
@@ -619,7 +631,7 @@ export class ChunkManager {
       for (let i = 0; i < 8; i++) {
         const { pos: slice, tags } = walls[i];
         if (slice.length >= 9) {
-          const geo = buildTriMeshGeometry(slice, false, footprints, i === 7 ? "modern" : "soft", looks?.painter("wall", i), tags);
+          const geo = buildTriMeshGeometry(slice, false, tags, i === 7 ? "modern" : "soft", looks?.painter("wall", i));
           disposables.push(geo);
           const mesh = new THREE.Mesh(geo, this.wallMats[i]);
           mesh.name = `wall:${i}`;
@@ -630,11 +642,17 @@ export class ChunkManager {
         }
       }
 
+      const col = chunkObj.colliders;
+      footprints.tops.forEach((top, r) => {
+        const [x, z, halfX, halfZ] = col.subarray(r * 6, r * 6 + 4);
+        this.skyline.raise(x - halfX, z - halfZ, x + halfX, z + halfZ, top);
+      });
+
       // Stone foundation skirts
       const plinthLen = header[14];
       if (plinthLen >= 9) {
         const slice = body.subarray(ptr, ptr + plinthLen);
-        const geo = buildTriMeshGeometry(slice, false, footprints, "none");
+        const geo = buildTriMeshGeometry(slice, false, footprints.tagTriangles(slice), "none");
         disposables.push(geo);
         const mesh = new THREE.Mesh(geo, this.plinthMat);
         mesh.name = "plinth";
@@ -644,7 +662,12 @@ export class ChunkManager {
       ptr += plinthLen;
 
       // Parapets, eave boards, chimneys and roof boxes, derived from the roof faces
-      const trimGeo = buildRoofTrim(roofSlices, looks ? (x, z) => looks.of(x, z) : undefined);
+      const trimGeo = buildRoofTrim(
+        roofSlices,
+        walls.map((w) => w.pos),
+        looks ? (x, z) => looks.of(x, z) : undefined,
+        (x, z) => footprints.find(x, z) >= 0
+      );
       if (trimGeo) {
         disposables.push(trimGeo);
         const trim = new THREE.Mesh(trimGeo, this.trimMat);
@@ -692,6 +715,8 @@ export class ChunkManager {
       const colourOf = (list: THREE.Color[], rec: number, salt: number) =>
         list[rec >= 0 ? Math.floor(buildingHash(footprints.centreX(rec), footprints.centreZ(rec), salt) * list.length) : 0];
 
+      const wallFinder = new WallFinder(walls, footprints);
+
       // Windows & shop fronts (in detailGroup). Style: 0 historic, 1 classic, 2 modern, 3 shop, 4 entrance,
       // 10 + w glazed row of w metres, 1000 + w the same for flats (tall_windows.py)
       const winCount = header[15];
@@ -715,7 +740,8 @@ export class ChunkManager {
           const wz = winSlice[i * 5 + 2];
           const yaw = winSlice[i * 5 + 3];
           const styleId = Math.round(winSlice[i * 5 + 4]);
-          const rec = footprints.find(wx, wz);
+          if (this.underWater(wx, wy - (styleId === 4 ? 1.26 : 0.75), wz, yaw)) continue;
+          const rec = wallFinder.houseOf(wx, wy, wz, yaw);
           const look = rec >= 0 ? looks?.of(footprints.centreX(rec), footprints.centreZ(rec)) : undefined;
           if (look?.windows === false && (styleId !== 4 || look.doors === false)) continue;
 
@@ -768,7 +794,8 @@ export class ChunkManager {
         const leaves = newSet();
         for (let i = 0; i < doorCount; i++) {
           const [x, y, z, yaw] = doorSlice.subarray(i * 4, i * 4 + 4);
-          const rec = footprints.find(x, z);
+          if (this.underWater(x, y - 1.15, z, yaw)) continue;
+          const rec = wallFinder.houseOf(x, y, z, yaw);
           if (rec >= 0 && looks?.of(footprints.centreX(rec), footprints.centreZ(rec))?.doors === false) continue;
           place(surrounds, x, y, z, yaw, rec);
           place(leaves, x, y, z, yaw, rec, 0, 0, 0, colourOf(DOOR_COLOURS, rec, 9));
@@ -806,6 +833,11 @@ export class ChunkManager {
     } finally {
       this.loading.delete(key);
     }
+  }
+
+  /** Does an opening with its lower edge at `foot` start under the lake? (The pipeline takes the lake bed for ground there.) */
+  private underWater(x: number, foot: number, z: number, yaw: number): boolean {
+    return foot < 0 && this.sampler.standOnDrawn(x + Math.sin(yaw) * 0.5, z + Math.cos(yaw) * 0.5, 0.24) === 0.24;
   }
 
   /** Smoothly lights up all 3,308 building interiors for Golden Hour (0.45) & Cozy Alpine Dusk (1.0) in O(1)! */

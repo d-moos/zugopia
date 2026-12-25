@@ -18,8 +18,12 @@ interface SportsJson {
   trackWidth: number;
 }
 
+// Each kind has its own height, so that none ties with another where they overlap
 const BASE_LIFT = 0.07;
-const LINE_LIFT = 0.11;
+const INNER_LIFT = 0.1;
+const LINE_LIFT = 0.13;
+const TRACK_LIFT = 0.12;
+const TRACK_LINE_LIFT = 0.16;
 let sectors: SectorGroup | null = null;
 
 const C = (c: string) => new THREE.Color(c);
@@ -53,6 +57,7 @@ const layer: WorldLayer = {
     const tlm = chunkManager.tlm;
     const sb = new SectorBuilder();
     const D = "decal";
+    const T = "decal-track";
     const P = "props";
 
     const line = (s: GlobalTerrainSampler, cx: number, cz: number, yaw: number, pts: [number, number][], w = 0.14, col = WHITE) =>
@@ -89,7 +94,7 @@ const layer: WorldLayer = {
       counts[kind] = (counts[kind] ?? 0) + 1;
       // Exclude 3D meadow grass tufts & wildflowers across the entire pitch/court surface while keeping it walkable
       tlm.addGrassObb(cx, cz, yaw, L / 2 + 0.45, W / 2 + 0.45);
-      const step = Math.min(2.0, Math.max(0.8, Math.min(L, W) / 8));
+      const step = Math.min(1.5, Math.max(0.8, Math.min(L, W) / 10));
       const ux = Math.cos(yaw), uz = -Math.sin(yaw);
       const at = (u: number) => [cx + u * ux, cz + u * uz] as const;
       const yawEnd = (sgn: number) => (sgn > 0 ? yaw : yaw + Math.PI);
@@ -148,7 +153,7 @@ const layer: WorldLayer = {
         drapeRect(sb, D, sampler, cx, cz, yaw, -L / 2, L / 2, -W / 2, W / 2, BASE_LIFT, step, () => C("#5aa36b"));
         const s = Math.min(1, (L - 2) / 28, (W - 2) / 15);
         const hu = 14 * s, hv = 7.5 * s;
-        drapeRect(sb, D, sampler, cx, cz, yaw, -hu, hu, -hv, hv, BASE_LIFT + 0.02, step, () => C("#4a86c8"));
+        drapeRect(sb, D, sampler, cx, cz, yaw, -hu, hu, -hv, hv, INNER_LIFT, step, () => C("#4a86c8"));
         line(sampler, cx, cz, yaw, rectLoop(hu, hv), 0.1);
         line(sampler, cx, cz, yaw, [[0, -hv], [0, hv]], 0.1);
         line(sampler, cx, cz, yaw, circlePts(0, 0, 1.8 * s), 0.1);
@@ -179,11 +184,11 @@ const layer: WorldLayer = {
     const red = C("#c4553e");
     for (const t of data.tracks) {
       tlm.addGrassPolyline(t, data.trackWidth / 2 + 0.45);
-      drapeLine(sb, D, sampler, t, data.trackWidth, BASE_LIFT, 1.0, red);
+      drapeLine(sb, T, sampler, t, data.trackWidth, TRACK_LIFT, 1.0, red);
       const lanes = 6;
       for (let i = 0; i <= lanes; i++) {
         const o = -data.trackWidth / 2 + 0.1 + ((data.trackWidth - 0.2) * i) / lanes;
-        drapeLine(sb, D, sampler, offsetPolyline(t, o), 0.06, LINE_LIFT, 1.0, WHITE);
+        drapeLine(sb, T, sampler, offsetPolyline(t, o), 0.06, TRACK_LINE_LIFT, 1.0, WHITE);
       }
     }
 
@@ -192,6 +197,7 @@ const layer: WorldLayer = {
     const tris = sb.triangleCount;
     sectors = sb.build("tlmSports", {
       decal: { mat: decalMaterial(), viewDist: 650 },
+      "decal-track": { mat: decalMaterial(-12), viewDist: 650 },
       props: { mat: propMaterial(), castShadow: true, viewDist: 520 },
     });
     sectors.update();

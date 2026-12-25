@@ -1,3 +1,5 @@
+import { Footing } from "./footing";
+
 export interface ChunkMeta {
   cx: number;
   cz: number;
@@ -15,6 +17,8 @@ export interface TransitStop {
   y: number;
   z: number;
   yaw: number;
+  /** The survey has a roof where the standard shelter would stand. */
+  roofed?: boolean;
 }
 
 export interface RailTrack {
@@ -26,7 +30,8 @@ export interface RailTrack {
 /** One set of hero windows: [x, y, z, yaw, width, height] of each pane (strip: of each unbroken row, `pane` m per pane). */
 export interface HeroWindows {
   style: "rect" | "arched" | "lancet" | "strip" | "slit";
-  pts: [number, number, number, number, number, number][];
+  /** x, y, z, yaw, width, height and the width of each shutter (none: 0). */
+  pts: [number, number, number, number, number, number, number?][];
   pane?: number;
   frame?: string;
   band?: string;
@@ -198,8 +203,12 @@ export interface WorldManifest {
  */
 /** Quads per side of each chunk's rendered terrain mesh (shared by chunkManager and sampleRenderedMesh). */
 export const TERRAIN_CHUNK_SEGS = 62;
+/** Fewer lake cells than this in one piece are no water body (map with ground below the lake). */
+const MIN_LAKE_CELLS = 6;
 /** Terrain quads within this distance (m) of a road underpass portal are drawn at half size. */
 export const FINE_TERRAIN_RADIUS = 44;
+/** Stairs, quay, piers and platforms are at most about 1.8 m high: a top further (m) above the ground than this is something to walk under. */
+const STEP_UP = 2;
 
 function quadKey(gx: number, gz: number): number {
   return (gx + 32768) * 65536 + (gz + 32768);
@@ -219,6 +228,7 @@ export class GlobalTerrainSampler {
   /** True if the map has ground below the lake at all (else the lake tests are plain height tests). */
   public readonly hasLowland: boolean;
 
+  private readonly chunkSize: number;
   private readonly data: Uint16Array;
   private readonly fineQuads = new Set<number>();
   private readonly offset: number;
@@ -245,6 +255,8 @@ export class GlobalTerrainSampler {
       for (let i = 0; i < this.data.length && !lowland; i++) lowland = this.data[i] <= floorRaw;
     }
     this.hasLowland = lowland;
+    this.chunkSize = manifest.meta.chunkSize;
+    if (lowland) this.dropStrayLakeCells(hm.scale);
 
     // Ramps down to road underpasses are 3-4 m wide: an 8 m quad fills them by up to 2 m. The quads
     // around every road portal are therefore drawn at half size (the full 4 m heightmap detail).
@@ -262,6 +274,41 @@ export class GlobalTerrainSampler {
           }
         }
       }
+    }
+  }
+
+  /**
+   * On a map with ground below the lake, slopes and cuttings pass through the height band that means lake,
+   * and a stored height is only good to 2 cm. Cells within 3 cm of the floor count as dry, and so does a
+   * piece of fewer than MIN_LAKE_CELLS cells: else a road cutting fills with water around a single cell.
+   */
+  private dropStrayLakeCells(scale: number): void {
+    const { data, cols, rows } = this;
+    const floor = Math.round((this.lakeFloor - this.offset) * scale);
+    let top = Math.floor((0.14 - this.offset) * scale + 1e-6);
+    if (top * this.invScale + this.offset > 0.14) top--; // (the same rounding as in isLakeAt)
+    const step = Math.max(1, Math.ceil(0.03 * scale));
+    const isLake = (i: number) => data[i] > floor && data[i] <= top;
+    for (let i = 0; i < data.length; i++) if (data[i] >= floor && data[i] < floor + step) data[i] = floor - 1;
+    const piece: number[] = [];
+    for (let i = 0; i < data.length; i++) {
+      if (data[i] <= floor || data[i] > top) continue;
+      // Open lake: the five neighbours to the right and below are lake as well
+      if (isLake(i + 1) && isLake(i + 2) && isLake(i + cols) && isLake(i + cols + 1) && isLake(i + cols + 2)) continue;
+      piece.length = 0;
+      piece.push(i);
+      for (let k = 0; k < piece.length && piece.length < MIN_LAKE_CELLS; k++) {
+        const c = piece[k] % cols;
+        const r = (piece[k] - c) / cols;
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            const j = piece[k] + dr * cols + dc;
+            if (r + dr < 0 || r + dr >= rows || c + dc < 0 || c + dc >= cols || !isLake(j) || piece.includes(j)) continue;
+            piece.push(j);
+          }
+        }
+      }
+      if (piece.length < MIN_LAKE_CELLS) for (const j of piece) data[j] = top + 1;
     }
   }
 
@@ -293,6 +340,43 @@ export class GlobalTerrainSampler {
     const h = this.sample(x, z);
     if (h >= min) return h;
     return this.hasLowland && !this.isLakeAt(x, z, min) ? h : min;
+  }
+
+  /** Like `standY`, for things that only stand around: on the ground as it is drawn. (The player: `footY`.) */
+  public standOnDrawn(x: number, z: number, min: number): number {
+    const h = this.sampleRenderedMesh(x, z, this.chunkSize);
+    if (h >= min) return h;
+    const g = this.standY(x, z, min);
+    if (g >= min) return min;
+    // Dry shore in a quad with a corner in the lake: that corner is sunk under the water, the shore is not
+    return this.quadTouchesLake(x, z) ? Math.max(h, g) : h;
+  }
+
+  /** True if a corner of the drawn terrain quad around (x, z) is lake, so that the quad dips under the water. */
+  private quadTouchesLake(x: number, z: number): boolean {
+    const q = this.chunkSize / TERRAIN_CHUNK_SEGS;
+    const x0 = Math.floor(x / q) * q;
+    const z0 = Math.floor(z / q) * q;
+    return this.isLakeAt(x0, z0) || this.isLakeAt(x0 + q, z0) || this.isLakeAt(x0, z0 + q) || this.isLakeAt(x0 + q, z0 + q);
+  }
+
+  private readonly footing: Footing[] = [];
+
+  /** Adds things that are not ground but that the player stands on (see footing.ts; 9 floats per triangle). */
+  public addFooting(tris: ArrayLike<number>): void {
+    if (tris.length >= 9) this.footing.push(new Footing(tris));
+  }
+
+  /**
+   * Height of the player's feet: on the ground as it is drawn, or on a stair, quay, pier or platform standing on it.
+   */
+  public footY(x: number, z: number, min: number): number {
+    const ground = this.standOnDrawn(x, z, min);
+    // (the coarse drawn ground can dip under a platform: count from the higher of the two grounds)
+    const reach = Math.max(ground, this.sample(x, z)) + STEP_UP;
+    let y = ground;
+    for (const f of this.footing) y = Math.max(y, f.top(x, z, reach));
+    return y;
   }
 
   public isLakeAt(x: number, z: number, limit = 0.14): boolean {
