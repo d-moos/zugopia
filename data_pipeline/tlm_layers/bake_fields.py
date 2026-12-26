@@ -17,7 +17,7 @@ The map says that a parcel is arable, not what grows on it this year: which crop
 gets, and which meadows are freshly mown, comes from a hash of its position. The shader
 (app/src/v3/groundMaterial.ts) and the grass tufts (foliage.ts) read the same codes.
 
-Run after bake_ground_detail.py:  python data_pipeline\\tlm_layers\\bake_fields.py [--region <id>]
+Run after bake_ground_detail.py and tlm_sports.py:  python data_pipeline\\tlm_layers\\bake_fields.py [--region <id>]
 """
 import glob
 import hashlib
@@ -41,6 +41,9 @@ MIN_AREA = {"8": 700.0, "4": 1200.0, "2": 250.0}
 NEAR, GARDEN = 12.0, 0.25
 # It holds town parks as well: no crops where more than TOWN of the parcel is built-up area (d_*.png alpha)
 TOWN, BUILT_UP = 0.3, 150
+# And the grass of sports grounds and playgrounds (tlm/sports.json, playgrounds.json): a parcel with more than SPORTS of its ground on or within
+# VERGE metres of one is its infield or verge, and stays lawn
+SPORTS, VERGE = 0.2, 25.0
 SIZE = 512
 
 
@@ -90,7 +93,22 @@ class Setting:
         return a is not None and a[int((z / CHUNK - cz) * n), int((x / CHUNK - cx) * n)] > BUILT_UP
 
 
-def is_garden(poly, kind, world, setting):
+def sports_grounds():
+    """Outlines of the sports grounds and playgrounds the game draws (their bakes run before this script)."""
+    from tlm_sports import world_poly
+    out = []
+    for name in ("sports.json", "playgrounds.json"):
+        path = os.path.join(R.TLM_OUT_DIR, name)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        out += [world_poly(g["ring"], *g["at"]) for g in data.get("grounds", [])]
+        out += [Polygon([(p["at"][0] + x, p["at"][1] + z) for x, z in ring]).buffer(0) for p in data.get("playgrounds", []) for ring, _ in p["areas"]]
+    return [p for p in out if not p.is_empty]
+
+
+def is_garden(poly, kind, world, setting, sports):
     x0, z0, x1, z1 = poly.bounds
     n = max(6, min(24, int(max(x1 - x0, z1 - z0) / 6)))
     x, z = (a.ravel() for a in np.meshgrid(np.linspace(x0, x1, n + 2)[1:-1], np.linspace(z0, z1, n + 2)[1:-1]))
@@ -101,6 +119,9 @@ def is_garden(poly, kind, world, setting):
     # A garden wall is a sign of a garden too, but beside a meadow a wall mostly holds up a road or a railway
     if world.building(x, z, NEAR, walls=kind <= YOUNG).mean() > GARDEN:
         return True
+    near = [q for q in sports if q.distance(poly) < VERGE]
+    if near and kind <= MEADOW and shapely.contains_xy(shapely.union_all(near).buffer(VERGE), x, z).mean() > SPORTS:
+        return True
     return kind <= YOUNG and np.mean([setting.built_up(a, b) for a, b in zip(x, z)]) > TOWN
 
 
@@ -110,7 +131,7 @@ def parcels():
         return []
     with open(AREAS, encoding="utf-8") as f:
         data = json.load(f)
-    world, setting = World(), Setting()
+    world, setting, sports = World(), Setting(), sports_grounds()
     out = []
     for code, rings in data:
         if len(rings[0]) < 4:
@@ -120,14 +141,14 @@ def parcels():
         if poly.area < MIN_AREA[code[0]] or poly.buffer(-4.0).is_empty:
             continue
         kind = kind_of(code, poly)
-        if kind is not None and not is_garden(poly, kind, world, setting):
+        if kind is not None and not is_garden(poly, kind, world, setting, sports):
             yaw = min_rect(poly)[4]
             out.append((poly, 1 + 12 * kind + int(round(yaw / math.radians(15))) % 12))
     return out
 
 
 def main():
-    fields = parcels()
+    fields, sports_here = parcels(), sports_grounds()
     tree = STRtree([p for p, _ in fields]) if fields else None
     share = np.zeros(10)
     n = 0
@@ -137,6 +158,7 @@ def main():
         img = Image.new("L", (SIZE, SIZE), 0)
         if tree is not None:
             draw = ImageDraw.Draw(img)
+            pitches = [q for q in sports_here if q.intersects(box(x0, z0, x0 + CHUNK, z0 + CHUNK))]
             near = sorted((fields[i] for i in tree.query(box(x0, z0, x0 + CHUNK, z0 + CHUNK))), key=lambda t: -t[0].area)
 
             def px(ring):  # splat texel i sits at i / 511 of the chunk
@@ -146,6 +168,9 @@ def main():
                     draw.polygon(px(part.exterior), fill=v)
                     for hole in part.interiors:
                         draw.polygon(px(hole), fill=0)
+            for q in pitches:
+                if q.geom_type == "Polygon" and not q.is_empty:
+                    draw.polygon(px(q.exterior), fill=0)
         v = np.array(img)
         rgb = np.array(Image.open(path).convert("RGB"))
         v[rgb[..., 1] < 60] = 0  # no grass in the survey: roads, yards, woods

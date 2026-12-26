@@ -20,7 +20,8 @@ import os
 import struct
 
 from _common import *
-from _common import OUT_DIR, R
+from _common import OUT_DIR, R, cKDTree
+from bake_fields import sports_grounds
 
 PLANTS = R.tagged("habitat_plants")
 SINGLE = 16.0        # m2: up to this size a shrub is one bush
@@ -80,6 +81,16 @@ def main():
         area = unary_union(crops)
         shapely.prepare(area)
         ok &= ~shapely.contains_xy(area, x, z)
+    # nor on sports grounds: from the air a goal or a basketball hoop was mapped as a shrub
+    sports = sports_grounds()
+    if sports:
+        import shapely
+        area = unary_union(sports).buffer(0.4)
+        shapely.prepare(area)
+        ok &= ~shapely.contains_xy(area, x, z)
+    if len(w.fountains):  # a bush keeps its whole width clear of a fountain
+        d, i = cKDTree(w.fountains[:, :2]).query(b[:, :2])
+        ok &= d > w.fountains[i, 2] + 0.5 * np.maximum(b[:, 2], b[:, 3]) + 0.2
     b = b[ok]
     cells = {}
     for r in b:

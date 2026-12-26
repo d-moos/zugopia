@@ -12,7 +12,7 @@
  *   frame-rate comparisons.
  */
 import * as THREE from "three";
-import type { GlobalTerrainSampler } from "../types";
+import { TERRAIN_CHUNK_SEGS, type GlobalTerrainSampler } from "../types";
 import { hudLive } from "../../ui/hud/hudBridge";
 import { dataUrl } from "../../maps";
 import { releaseAfterUpload } from "../releaseGeometry";
@@ -321,6 +321,43 @@ export function decalMaterial(offsetUnits = -4): THREE.MeshStandardMaterial {
   });
 }
 
+/** Water of small basins and ponds: level, with a gentle sparkle (`rippleWater` keeps it moving). */
+export function makeWaterMaterial(): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.05 });
+  // gentle animated sparkle so the small pools read as water, not paint
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = { value: 0 };
+    m.userData.shader = shader;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vTlmW;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvTlmW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform float uTime;\nvarying vec3 vTlmW;")
+      .replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+        float rip = sin(vTlmW.x * 1.7 + uTime * 1.6) * sin(vTlmW.z * 1.9 - uTime * 1.3);
+        diffuseColor.rgb *= 0.94 + 0.1 * rip;
+        diffuseColor.rgb += vec3(0.08) * smoothstep(0.82, 0.98, rip);`,
+      );
+  };
+  return m;
+}
+
+export function pointInRing(ring: [number, number][], x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i], [xj, zj] = ring[j];
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+export function rippleWater(mat: THREE.Material, elapsed: number): void {
+  const sh = mat.userData.shader as { uniforms: { uTime: { value: number } } } | undefined;
+  if (sh) sh.uniforms.uTime.value = elapsed;
+}
+
 /** Ground height as drawn by the chunk terrain mesh. */
 export function groundY(sampler: GlobalTerrainSampler, x: number, z: number): number {
   return sampler.sampleRenderedMesh(x, z, CELL);
@@ -434,4 +471,91 @@ export function circlePts(cu: number, cv: number, r: number, a0 = 0, a1 = Math.P
 export function hash01(n: number): number {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
   return s - Math.floor(s);
+}
+
+// ---------- decals that fit the drawn ground exactly ----------
+
+export function shapeTris(ring: [number, number][], holes: [number, number][][] = []): number[][] {
+  const v2 = ([x, z]: [number, number]) => new THREE.Vector2(x, z);
+  return THREE.ShapeUtils.triangulateShape(ring.map(v2), holes.map((h) => h.map(v2)));
+}
+
+const QUAD = CELL / TERRAIN_CHUNK_SEGS;
+/** The edges of the drawn ground's triangles are the lines where one of these is a whole number. */
+const MESH_LINES: ((p: [number, number]) => number)[] = [([x]) => x / QUAD, ([, z]) => z / QUAD, ([x, z]) => (x + z) / QUAD];
+
+/** The part of a convex polygon where k <= f <= k + 1. */
+function clipBand(poly: [number, number][], f: (p: [number, number]) => number, k: number): [number, number][] {
+  let out = poly;
+  for (const inside of [(v: number) => v - k, (v: number) => k + 1 - v]) {
+    const src = out;
+    out = [];
+    for (let i = 0; i < src.length; i++) {
+      const p = src[i], q = src[(i + 1) % src.length];
+      const a = inside(f(p)), b = inside(f(q));
+      if (a >= 0) out.push(p);
+      if (a >= 0 !== b >= 0) {
+        const t = a / (a - b);
+        out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+      }
+    }
+  }
+  return out;
+}
+
+/** Cuts a triangle along the ground mesh, so that each piece lies over one flat triangle of it. */
+export function cutToMesh(tri: [number, number][]): [number, number][][] {
+  let parts = [tri];
+  for (const f of MESH_LINES) {
+    parts = parts.flatMap((part) => {
+      const v = part.map(f);
+      const out: [number, number][][] = [];
+      for (let k = Math.floor(Math.min(...v)); k < Math.max(...v); k++) out.push(clipBand(part, f, k));
+      return out.filter((p) => p.length >= 3);
+    });
+  }
+  return parts;
+}
+
+/** The points of a segment a-b where it crosses the edges of the ground mesh, with both ends. */
+export function splitAtMesh(a: [number, number], b: [number, number]): [number, number][] {
+  const ts = [0, 1];
+  for (const f of MESH_LINES) {
+    const fa = f(a), fb = f(b);
+    for (let k = Math.ceil(Math.min(fa, fb)); k < Math.max(fa, fb); k++) ts.push((k - fa) / (fb - fa));
+  }
+  return ts.sort((p, q) => p - q).map((t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+}
+
+/** Paints a polygon on the drawn ground: cut along its mesh, so it needs few triangles and never dips under it. */
+export function paintArea(
+  sb: SectorBuilder, slot: string, sampler: GlobalTerrainSampler,
+  ring: [number, number][], holes: [number, number][][], lift: number, col: THREE.Color,
+): void {
+  const pts = [ring, ...holes].flat();
+  for (const [a, b, c] of shapeTris(ring, holes)) {
+    for (const part of cutToMesh([pts[a], pts[b], pts[c]])) {
+      if (Math.abs(THREE.ShapeUtils.area(part.map(([x, z]) => new THREE.Vector2(x, z)))) < 1e-4) continue;
+      const p = part.map(([x, z]) => [x, groundY(sampler, x, z) + lift, z]);
+      for (let i = 2; i < p.length; i++) upTri(sb, slot, p[0], p[i - 1], p[i], col);
+    }
+  }
+}
+
+/** Paints a line of `width` along WORLD (x, z) points, fitted to the drawn ground like `paintArea`. */
+export function paintLine(
+  sb: SectorBuilder, slot: string, sampler: GlobalTerrainSampler,
+  pts: [number, number][], width: number, lift: number, col: THREE.Color,
+): void {
+  const h = width / 2;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
+    const l = Math.hypot(x1 - x0, z1 - z0);
+    if (l < 1e-3) continue;
+    const dx = ((x1 - x0) / l) * h, dz = ((z1 - z0) / l) * h;
+    // (each piece reaches half a width past its ends, so corners close)
+    paintArea(sb, slot, sampler, [
+      [x0 - dx - dz, z0 - dz + dx], [x1 + dx - dz, z1 + dz + dx], [x1 + dx + dz, z1 + dz - dx], [x0 - dx + dz, z0 - dz - dx],
+    ], [], lift, col);
+  }
 }

@@ -92,7 +92,8 @@ def main():
     venues = load_venues()
 
     props = w.manifest["props"]
-    furniture = [(p[0], p[2], r) for key, r in (("fountains", 2.4), ("playgrounds", 4.0), ("benches", 1.3),
+    furniture = [(x, z, r + 0.6) for x, z, r in w.fountains] + w.playgrounds
+    furniture += [(p[0], p[2], r) for key, r in (("benches", 1.3),
                                                  ("bins", 0.6), ("streetlamps", 0.6))
                  for p in props.get(key, [])]
     furniture += [(s["x"], s["z"], 4.0) for s in w.manifest.get("transitStops", []) if isinstance(s, dict) and "x" in s]

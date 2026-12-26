@@ -9,14 +9,15 @@ import * as THREE from "three";
 import type { WorldLayer } from "./index";
 import {
   SectorBuilder, SectorGroup, boxAt, decalMaterial, drapeLine, gableAt, groundY, loadTlmJson, makeProto,
-  propMaterial, tlmLayerDisabled,
+  propMaterial, tlmLayerDisabled, type Proto,
 } from "./tlmShared";
 
 interface ObjectsJson {
   bays: [number, number, number][];
   cars: [number, number, number, number][];
-  shrines: [number, number, number][];
-  monuments: [number, number, number][];
+  /** the fourth value names a model of its own, where a photo shows the real one */
+  shrines: [number, number, number, string?][];
+  monuments: [number, number, number, string?][];
   reservoirs: [number, number, number][];
   antennas: [number, number, number | null, number][];
 }
@@ -85,8 +86,25 @@ const layer: WorldLayer = {
       [boxAt(0.12, 0.2, 0.05, 0, 1.18, 0.28), "#f2cf4a"],
       [gableAt(0.82, 0.8, 0.42, 1.85), "#a4503c"],
     ]);
-    for (const [x, z, yaw] of data.shrines) {
-      sb.addProto(P, shrine, x, groundY(sampler, x, z) - 0.15, z, yaw);
+    const looks: Record<string, Proto> = {
+      // crucifix of the Vorstadt at Postplatz: a tall stone cross with clover ends on a moulded base
+      stone_cross: makeProto([
+        [boxAt(1.7, 0.35, 1.5), "#c9c4b6"], [boxAt(1.3, 0.95, 1.1, 0, 0.35), "#d9d4c6"], [boxAt(1.55, 0.16, 1.35, 0, 1.3), "#c9c4b6"], [boxAt(0.7, 0.35, 0.6, 0, 1.46), "#d9d4c6"],
+        [boxAt(0.26, 3.5, 0.24, 0, 1.8), "#dedace"], [boxAt(1.55, 0.25, 0.22, 0, 4.45), "#dedace"],
+        ...[[0, 5.35], [-0.85, 4.57], [0.85, 4.57]].map(([a, b]): [THREE.BufferGeometry, string] => [new THREE.IcosahedronGeometry(0.2, 1).translate(a, b, 0), "#dedace"]),
+        [boxAt(0.2, 0.85, 0.14, 0, 3.75, 0.18), "#f0ece1"], [boxAt(0.17, 0.75, 0.12, 0, 3.0, 0.17), "#f0ece1"], [boxAt(1.05, 0.1, 0.1, 0, 4.5, 0.17), "#f0ece1"],
+        [new THREE.IcosahedronGeometry(0.13, 1).translate(0.03, 4.72, 0.2), "#e6dfd0"],
+      ]),
+      // Milchsuppenstein (1529): a tapering stone with a shield, stone benches round it
+      milchsuppenstein: makeProto([
+        [boxAt(0.62, 1.0, 0.5, 0, -0.1), "#a5a399"], [boxAt(0.86, 0.75, 0.52, 0, 0.85), "#aeaca2"], [boxAt(0.8, 0.28, 0.6, 0, 1.55), "#bbb9ae"],
+        [boxAt(0.6, 0.5, 0.08, 0, 1.0, 0.28), "#c6c4ba"], [boxAt(0.6, 0.12, 0.1, 0, 1.18, 0.28), "#918f86"],
+        ...[-1, 1].flatMap((s): [THREE.BufferGeometry, string][] => [[boxAt(2.4, 0.12, 0.45, 0, 0.4).rotateY(s * 0.9).translate(s * 2.3, 0, -1.2), "#a5a399"],
+          ...[-0.8, 0.8].map((k): [THREE.BufferGeometry, string] => [boxAt(0.3, 0.45, 0.35, k, -0.05).rotateY(s * 0.9).translate(s * 2.3, 0, -1.2), "#99978d"])]),
+      ]),
+    };
+    for (const [x, z, yaw, look] of data.shrines) {
+      sb.addProto(P, looks[look ?? ""] ?? shrine, x, groundY(sampler, x, z) - 0.15, z, yaw);
       tlm.addGrassObb(x, z, yaw, 0.92, 0.92);
       tlm.addSolidObb(x, z, yaw, 0.5, 0.5);
     }
@@ -99,8 +117,8 @@ const layer: WorldLayer = {
       [boxAt(1.05, 0.18, 1.05, 0, 3.3), "#d8d2c5"],
       [new THREE.IcosahedronGeometry(0.42, 1).translate(0, 3.9, 0), "#b08a4a"],
     ]);
-    for (const [x, z, yaw] of data.monuments) {
-      sb.addProto(P, monument, x, groundY(sampler, x, z) - 0.15, z, yaw);
+    for (const [x, z, yaw, look] of data.monuments) {
+      sb.addProto(P, looks[look ?? ""] ?? monument, x, groundY(sampler, x, z) - 0.15, z, yaw);
       tlm.addGrassObb(x, z, yaw, 1.75, 1.75);
       tlm.addSolidObb(x, z, yaw, 1.32, 1.32);
     }

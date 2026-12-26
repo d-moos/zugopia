@@ -75,7 +75,7 @@ function addSectoredTriMeshes(
  * - 714 REAL surveyed 3D stepped outdoor stone staircases & ramps (AV ms:SOSF 'wichtige_Treppe')
  * - 38 REAL surveyed Lake Zug wooden landing piers & jetties (AV ms:SOSF 'Landungssteg')
  * - 119 REAL surveyed pedestrian footbridges (AV ms:SOSF 'Bruecke_Passerelle')
- * - 80 REAL fountains, 594 oriented benches, 27 playgrounds & 393 vintage streetlamps
+ * - 594 oriented benches & 393 vintage streetlamps
  */
 export function buildWorldPropsV3(
   manifest: WorldManifest,
@@ -86,14 +86,6 @@ export function buildWorldPropsV3(
   const p = manifest.props;
   const dummy = new THREE.Object3D();
 
-  const stoneMat = new THREE.MeshStandardMaterial({ color: "#d6d0c4", roughness: 0.72 });
-  const goldMat = new THREE.MeshStandardMaterial({ color: "#f0c24b", roughness: 0.28, metalness: 0.6 });
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: "#57d9e8",
-    roughness: 0.15,
-    emissive: "#2ca8bd",
-    emissiveIntensity: 0.15,
-  });
   const woodMat = new THREE.MeshStandardMaterial({ color: "#c48d59", roughness: 0.68 });
   const darkWoodMat = new THREE.MeshStandardMaterial({ color: "#7d5130", roughness: 0.76 });
 
@@ -166,40 +158,8 @@ export function buildWorldPropsV3(
     }
   } else setSurveyed(new SurveyedWalls(new Float32Array(0), new Float32Array(0)));
 
-  // 1. ALL 90 REAL Zug Fountains (3 instanced draw calls!)
-  if (p.fountains.length > 0) {
-    const basinGeo = new THREE.CylinderGeometry(1.75, 1.55, 1.05, 8);
-    basinGeo.translate(0, 0.52, 0);
-    const waterGeo = new THREE.CylinderGeometry(1.45, 1.45, 0.14, 8);
-    waterGeo.translate(0, 0.98, 0);
-    const colGeo = new THREE.CylinderGeometry(0.28, 0.38, 2.8, 8);
-    colGeo.translate(0, 1.65, 0);
-    const orbGeo = new THREE.SphereGeometry(0.36, 10, 8);
-    orbGeo.translate(0, 3.2, 0);
-
-    const bInst = new THREE.InstancedMesh(basinGeo, stoneMat, p.fountains.length);
-    const wInst = new THREE.InstancedMesh(waterGeo, waterMat, p.fountains.length);
-    const cInst = new THREE.InstancedMesh(colGeo, stoneMat, p.fountains.length);
-    const oInst = new THREE.InstancedMesh(orbGeo, goldMat, p.fountains.length);
-    bInst.castShadow = true;
-
-    p.fountains.forEach(([x, , z], i) => {
-      const y = sampler.standOnDrawn(x, z, 0.35);
-      dummy.position.set(x, y, z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      bInst.setMatrixAt(i, dummy.matrix);
-      wInst.setMatrixAt(i, dummy.matrix);
-      cInst.setMatrixAt(i, dummy.matrix);
-      oInst.setMatrixAt(i, dummy.matrix);
-    });
-    bInst.instanceMatrix.needsUpdate = true;
-    wInst.instanceMatrix.needsUpdate = true;
-    cInst.instanceMatrix.needsUpdate = true;
-    oInst.instanceMatrix.needsUpdate = true;
-    group.add(bInst, wInst, cInst, oInst);
-  }
+  // 1. Fountains are drawn by layers/fountains.layer.ts (checked on photos, baked by tlm_layers/bake_fountains.py);
+  //    p.fountains only holds the raw points of the town's register.
 
   // 2. Real Zug benches with a pipeline-derived orientation (2 instanced draw calls!)
   if (p.benches.length > 0) {
@@ -228,36 +188,7 @@ export function buildWorldPropsV3(
     group.add(...[seatInst, backInst].map((m) => splitInstancedByCell(m)));
   }
 
-  // 3. ALL 33 REAL Zug Playgrounds (Instanced!)
-  if (p.playgrounds.length > 0) {
-    const sandGeo = new THREE.BoxGeometry(5.0, 0.45, 4.0);
-    sandGeo.translate(0, 0.22, 0);
-    const towerGeo = new THREE.BoxGeometry(1.6, 2.8, 1.6);
-    towerGeo.translate(-2.0, 1.4, -1.5);
-    const roofGeo = new THREE.ConeGeometry(1.5, 1.3, 4);
-    roofGeo.rotateY(Math.PI / 4);
-    roofGeo.translate(-2.0, 3.4, -1.5);
-
-    const sInst = new THREE.InstancedMesh(sandGeo, new THREE.MeshStandardMaterial({ color: "#f2dfa8", roughness: 0.9 }), p.playgrounds.length);
-    const tInst = new THREE.InstancedMesh(towerGeo, woodMat, p.playgrounds.length);
-    const rInst = new THREE.InstancedMesh(roofGeo, new THREE.MeshStandardMaterial({ color: "#e34f46", roughness: 0.4 }), p.playgrounds.length);
-    tInst.castShadow = true;
-
-    p.playgrounds.forEach(([x, , z], i) => {
-      const y = sampler.standOnDrawn(x, z, 0.35);
-      dummy.position.set(x, y, z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      sInst.setMatrixAt(i, dummy.matrix);
-      tInst.setMatrixAt(i, dummy.matrix);
-      rInst.setMatrixAt(i, dummy.matrix);
-    });
-    sInst.instanceMatrix.needsUpdate = true;
-    tInst.instanceMatrix.needsUpdate = true;
-    rInst.instanceMatrix.needsUpdate = true;
-    group.add(sInst, tInst, rInst);
-  }
+  // 3. Playgrounds are drawn by layers/playgrounds.layer.ts (checked on photos, baked by tlm_layers/bake_playgrounds.py).
 
   // 4. Café parasols are drawn by layers/cafes.layer.ts (terrace spots baked by tlm_layers/bake_cafes.py);
   //    p.cafes only holds the venues' address markers.

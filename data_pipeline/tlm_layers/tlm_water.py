@@ -11,7 +11,7 @@ ponds:  {"ring": [[x, z], ...], "y"}      -> natural water surface, plus "holes"
         paints as pond bed) where the cadastre has the pond, else swissTLM3D's without the carriageways.
         tlmWater.layer.ts takes the level from the drawn ground; "y" (surveyed) is its fallback.
 
-Skipped basins: a fountain from manifest.props already drawn there (point within the outline + 3 m),
+Skipped basins: a fountain already drawn there (fountains.json), a spot where the photo check found nothing,
 more than 30 % under building footprints (indoor or covered pools), on the lake, or on a road.
 
 Run:  python data_pipeline\\tlm_layers\\tlm_water.py [--region <id>]
@@ -96,9 +96,11 @@ def main():
         if poly.is_empty or not WORLD.buffer(-2).contains(poly):
             skip("outside the world")
             continue
-        grow = poly.buffer(3.0)
-        if any(grow.contains(Point(fx, fz)) for fx, fz in w.fountains):
-            skip("fountain already drawn (manifest.props.fountains)")
+        if any(poly.distance(Point(fx, fz)) < fr + 0.3 for fx, fz, fr in w.fountains):
+            skip("fountain already drawn (fountains.json)")
+            continue
+        if any(poly.distance(Point(fx, fz)) < 1.0 for fx, fz in w.no_fountains):
+            skip("checked on photos: nothing there")
             continue
         g = grid_in(poly, 0.7, 0.7, 0.0)
         if not len(g):

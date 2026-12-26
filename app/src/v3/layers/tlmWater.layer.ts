@@ -5,8 +5,9 @@
  */
 import * as THREE from "three";
 import type { WorldLayer } from "./index";
-import { TERRAIN_CHUNK_SEGS } from "../types";
-import { CELL, SectorBuilder, SectorGroup, groundY, loadTlmJson, propMaterial, tlmLayerDisabled, upTri } from "./tlmShared";
+import {
+  SectorBuilder, SectorGroup, cutToMesh, groundY, loadTlmJson, makeWaterMaterial, pointInRing, propMaterial, rippleWater, shapeTris, splitAtMesh, tlmLayerDisabled, upTri,
+} from "./tlmShared";
 
 interface WaterJson {
   basins: { ring: [number, number][]; area: number }[];
@@ -18,89 +19,6 @@ const POND_LIFT = 0.1;
 
 let sectors: SectorGroup | null = null;
 let waterMat: THREE.MeshStandardMaterial | null = null;
-
-function makeWaterMaterial(): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.05 });
-  // gentle animated sparkle so the small pools read as water, not paint
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = { value: 0 };
-    m.userData.shader = shader;
-    shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vTlmW;")
-      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\nvTlmW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-    shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform float uTime;\nvarying vec3 vTlmW;")
-      .replace(
-        "#include <color_fragment>",
-        `#include <color_fragment>
-        float rip = sin(vTlmW.x * 1.7 + uTime * 1.6) * sin(vTlmW.z * 1.9 - uTime * 1.3);
-        diffuseColor.rgb *= 0.94 + 0.1 * rip;
-        diffuseColor.rgb += vec3(0.08) * smoothstep(0.82, 0.98, rip);`,
-      );
-  };
-  return m;
-}
-
-function pointInRing(ring: [number, number][], x: number, z: number): boolean {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const [xi, zi] = ring[i], [xj, zj] = ring[j];
-    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-function shapeTris(ring: [number, number][], holes: [number, number][][] = []): number[][] {
-  const v2 = ([x, z]: [number, number]) => new THREE.Vector2(x, z);
-  return THREE.ShapeUtils.triangulateShape(ring.map(v2), holes.map((h) => h.map(v2)));
-}
-
-const QUAD = CELL / TERRAIN_CHUNK_SEGS;
-/** The edges of the drawn ground's triangles are the lines where one of these is a whole number. */
-const MESH_LINES: ((p: [number, number]) => number)[] = [([x]) => x / QUAD, ([, z]) => z / QUAD, ([x, z]) => (x + z) / QUAD];
-
-/** The part of a convex polygon where k <= f <= k + 1. */
-function clipBand(poly: [number, number][], f: (p: [number, number]) => number, k: number): [number, number][] {
-  let out = poly;
-  for (const inside of [(v: number) => v - k, (v: number) => k + 1 - v]) {
-    const src = out;
-    out = [];
-    for (let i = 0; i < src.length; i++) {
-      const p = src[i], q = src[(i + 1) % src.length];
-      const a = inside(f(p)), b = inside(f(q));
-      if (a >= 0) out.push(p);
-      if (a >= 0 !== b >= 0) {
-        const t = a / (a - b);
-        out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
-      }
-    }
-  }
-  return out;
-}
-
-/** Cuts a triangle along the ground mesh, so that each piece lies over one flat triangle of it. */
-function cutToMesh(tri: [number, number][]): [number, number][][] {
-  let parts = [tri];
-  for (const f of MESH_LINES) {
-    parts = parts.flatMap((part) => {
-      const v = part.map(f);
-      const out: [number, number][][] = [];
-      for (let k = Math.floor(Math.min(...v)); k < Math.max(...v); k++) out.push(clipBand(part, f, k));
-      return out.filter((p) => p.length >= 3);
-    });
-  }
-  return parts;
-}
-
-/** The points of a segment a-b where it crosses the edges of the ground mesh, with both ends. */
-function splitAtMesh(a: [number, number], b: [number, number]): [number, number][] {
-  const ts = [0, 1];
-  for (const f of MESH_LINES) {
-    const fa = f(a), fb = f(b);
-    for (let k = Math.ceil(Math.min(fa, fb)); k < Math.max(fa, fb); k++) ts.push((k - fa) / (fb - fa));
-  }
-  return ts.sort((p, q) => p - q).map((t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
-}
 
 const layer: WorldLayer = {
   name: "tlmWater",
@@ -221,8 +139,7 @@ const layer: WorldLayer = {
   },
   update(elapsed) {
     sectors?.update();
-    const sh = waterMat?.userData.shader as { uniforms: { uTime: { value: number } } } | undefined;
-    if (sh) sh.uniforms.uTime.value = elapsed;
+    if (waterMat) rippleWater(waterMat, elapsed);
   },
 };
 

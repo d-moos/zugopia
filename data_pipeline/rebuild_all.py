@@ -22,6 +22,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = ["build_v4_zug.py"]
 # Order matters: names reads the area caches; the map bake draws the boundary from names.json.
 DEPENDENTS = [
+    "tlm_layers/bake_fountains.py",          # these two before every bake that keeps clear of fountains and playgrounds
+    "tlm_layers/bake_playgrounds.py",
     "tlm_layers/build_tlm_perrons.py",       # needs manifest.railTracks + stationCanopies
     "tlm_layers/build_tlm_hafenstege.py",    # needs av_structures.bin
     "tlm_layers/build_tlm_haltestellen.py",  # needs manifest.transitStops

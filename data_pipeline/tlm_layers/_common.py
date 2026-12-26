@@ -137,11 +137,28 @@ class World:
                     rails.append((a[0] + (b[0] - a[0]) * f, a[2] + (b[2] - a[2]) * f))
         self.rail_tree = cKDTree(np.array(rails)) if rails else None
         props = self.manifest["props"]
-        self.fountains = np.array([(p[0], p[2]) for p in props.get("fountains", [])]).reshape(-1, 2)
+        # fountains as drawn (bake_fountains.py), not the raw register in manifest.props: (x, z, radius)
+        fj = os.path.join(OUT_DIR, "fountains.json")
+        fountains = json.load(open(fj, encoding="utf-8")) if os.path.exists(fj) else {"fountains": [], "removed": []}
+        self.fountains = np.array([(*f["at"][:2], f["r"]) for f in fountains["fountains"]]).reshape(-1, 3)
+        self.no_fountains = np.array(fountains["removed"]).reshape(-1, 2)  # looked at, and there is none
         self.benches = np.array([(p[0], p[2]) for p in props.get("benches", [])]).reshape(-1, 2)
         # core props drawn by worldProps.ts, with the radius each one occupies
         pr = []
-        for key, rad in (("fountains", 2.2), ("playgrounds", 4.0), ("cafes", 2.0), ("benches", 1.2),
+        for x, z, r in self.fountains:
+            pr.append((x, z, r + 0.5))
+        # playgrounds as drawn (bake_playgrounds.py): (x, z, radius) of every piece and of a grid over their ground
+        self.playgrounds = []
+        pj = os.path.join(OUT_DIR, "playgrounds.json")
+        for p in json.load(open(pj, encoding="utf-8"))["playgrounds"] if os.path.exists(pj) else []:
+            px, pz = p["at"]
+            self.playgrounds += [(px + q[1], pz + q[2], max(q[3], q[4]) / 2 + 0.6) for q in p["pieces"]]
+            for ring, surface in p["areas"]:
+                if surface != "mown_grass":
+                    g = grid_in(Polygon(ring).buffer(0), 2.0, 2.0, 0.0)
+                    self.playgrounds += [(px + a, pz + b, 1.4) for a, b in g[:, :2]]
+        pr += self.playgrounds
+        for key, rad in (("cafes", 2.0), ("benches", 1.2),
                          ("bins", 0.5), ("streetlamps", 0.5)):
             for p in props.get(key, []):
                 pr.append((p[0], p[2], rad))
@@ -289,6 +306,10 @@ class World:
             out |= hit
         return out
 
+    def houses_at(self, x, z):
+        """True inside a building footprint (walls left out), also in the coarse mask the bakes share."""
+        return self.building(x, z, walls=False)
+
     def rail_dist(self, x, z):
         if self.rail_tree is None:
             return np.full(np.shape(x), 1e9)
@@ -366,9 +387,13 @@ class World:
         d, _ = self._pier_tree.query(np.column_stack([np.atleast_1d(x), np.atleast_1d(z)]))
         return d
 
-    def roof_height(self, x, z):
-        """Highest drawn roof triangle covering (x, z), or None."""
-        cx, cz = int(math.floor(x / CHUNK)), int(math.floor(z / CHUNK))
+    def roof_height(self, x, z, around=False, key=None):
+        """Highest drawn roof triangle covering (x, z), or None. A building is stored in the chunk of its centre:
+        `around` also looks in the neighbouring chunks (for large roofs)."""
+        cx, cz = key or (int(math.floor(x / CHUNK)), int(math.floor(z / CHUNK)))
+        if around:
+            ys = [self.roof_height(x, z, key=(cx + i, cz + j)) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+            return max((y for y in ys if y is not None), default=None)
         tris = self.roof_tris.get((cx, cz))
         if tris is None or not len(tris):
             return None

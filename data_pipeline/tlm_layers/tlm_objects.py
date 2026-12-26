@@ -6,8 +6,8 @@ caches (region.tlm_file; Zug: raw/tlm3d_<layer>_zug_v4.json). A missing cache co
 
   bays     [x, z, yaw]            one painted parking bay (5.0 x 2.5 m), yaw = THREE rotation.y of its depth axis (+Z)
   cars     [x, z, yaw, colour]    toy cars parked in about a third of the bays
-  shrines  [x, z, yaw]            `Bildstock` wayside shrines
-  monuments[x, z, yaw]            `Denkmal`
+  shrines  [x, z, yaw, look?]     `Bildstock` wayside shrines; look = a model of its own, where a photo shows it
+  monuments[x, z, yaw, look?]     `Denkmal`
   reservoirs [x, z, yaw]          `Wasserversorgung` (portal of an underground reservoir, facing downhill)
   antennas [x, z, baseY|null, h]  `Antenne klein`; baseY = roof height when it stands on a roof (TLM Z is
                                   well above the terrain there), null = on the ground (terrain at runtime)
@@ -22,6 +22,7 @@ Run:  python data_pipeline\\tlm_layers\\tlm_objects.py [--region <id>]
 import random
 
 from _common import *
+from spots import load_reviews
 
 
 def parking(w, out, stats):
@@ -103,6 +104,7 @@ def main():
     stats = {}
     parking(w, out, stats)
 
+    looks = load_reviews("monuments")
     kinds = {"Bildstock": ("shrines", 0.6), "Denkmal": ("monuments", 1.2), "Wasserversorgung": ("reservoirs", 3.5)}
     for f in load_raw("einzelobjekt")["features"]:
         art = f["attrs"].get("OBJEKTART", "")
@@ -124,7 +126,10 @@ def main():
             # TLM puts it well above the ground inside a footprint: on a building or terrace we cannot see
             st["skipped"].append(f"({x:.0f}, {z:.0f}): TLM Z {y - float(w.height(x, z)):+.1f} m above terrain inside a footprint")
             continue
-        out[key].append([r2(p[0]), r2(p[1]), r2(downhill_yaw(w, *p), 3)])
+        # what it is comes from the survey; how it looks, where a photo shows it, from ../spot_reviews.json
+        look = looks.get("tlm:" + f["attrs"].get("UUID", "").strip("{}"), {})
+        yaw = math.pi - math.radians(look["face"]) if "face" in look else downhill_yaw(w, *p)
+        out[key].append([r2(p[0]), r2(p[1]), r2(yaw, 3), *([look["is"]] if look else [])])
         st["drawn"] += 1
         print(f"  {art:16s} ({x:7.1f}, {z:7.1f}) tlmY-terrain {y - float(w.height(x, z)):+5.1f}  moved {moved:.1f} m")
 
